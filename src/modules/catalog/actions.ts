@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { readSheet } from "read-excel-file/node";
 import { z } from "zod";
 import {
+  carNodeSchema,
   isValidCode,
   listItemSchema,
   parseStockSheetRows,
@@ -14,6 +15,8 @@ import {
 } from "./rules";
 import {
   addPhoto,
+  saveCarNode,
+  setMakerVisible,
   approveIsacoWaiting,
   chooseIsacoWarehouse,
   createProduct,
@@ -266,4 +269,28 @@ export async function approveIsacoAction(_prev: FormState, formData: FormData): 
   if (!res.ok) return { error: res.error };
   refreshAll();
   return { ok: true };
+}
+
+// ── Car tree (#13) ─────────────────────────────────────────────────────────────────────
+
+export async function saveCarNodeAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireManager();
+  const parsed = carNodeSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const res = await saveCarNode(parsed.data);
+  if (!res.ok) return { error: res.error };
+  refreshAll();
+  return { ok: true };
+}
+
+const visibleSchema = z.object({ id: z.uuid(), visible: z.enum(["true", "false"]) });
+
+/** The tick «نمایش در سایت» next to a maker; saves at once. */
+export async function setMakerVisibleAction(formData: FormData): Promise<{ error?: string }> {
+  await requireManager();
+  const parsed = visibleSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "درخواست درست نیست" };
+  await setMakerVisible(parsed.data.id, parsed.data.visible === "true");
+  refreshAll();
+  return {};
 }

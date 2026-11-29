@@ -10,7 +10,7 @@ import {
   listOtherModels,
   searchProducts,
 } from "../service";
-import { LiveFilterSelect, LiveSearchInput } from "./live-search-input";
+import { CarBoxes, LiveFilterSelect, LiveSearchInput } from "./live-search-input";
 import { categoryOptions, selectClass } from "./options";
 import { PageSizeSelect } from "./page-size-select";
 import { Pager } from "./pager";
@@ -55,7 +55,8 @@ export async function ShopSearch({ searchParams, action }: { searchParams: Searc
   const sp = await searchParams;
   const s = {
     q: one(sp.q).slice(0, 100),
-    carId: uuidOrEmpty(sp.car),
+    // The most precise car box chosen (#13): type, else car, else maker.
+    carId: uuidOrEmpty(sp.type) || uuidOrEmpty(sp.car) || uuidOrEmpty(sp.maker),
     categoryId: uuidOrEmpty(sp.category),
     brandId: uuidOrEmpty(sp.brand),
     countryId: uuidOrEmpty(sp.country),
@@ -63,7 +64,8 @@ export async function ShopSearch({ searchParams, action }: { searchParams: Searc
     pageSize: shopPageSize(one(sp.size)),
   };
   const [options, { items, total }] = await Promise.all([listFilterOptions(), searchProducts(s)]);
-  const params = { q: s.q, car: s.carId, category: s.categoryId, brand: s.brandId, country: s.countryId };
+  const cars = { maker: uuidOrEmpty(sp.maker), car: uuidOrEmpty(sp.car), type: uuidOrEmpty(sp.type) };
+  const params = { q: s.q, ...cars, category: s.categoryId, brand: s.brandId, country: s.countryId };
   const filtered = Object.values(params).some(Boolean);
   // The page size is kept in every link, but only when it is not the default.
   const pagerParams = { ...params, size: s.pageSize === DEFAULT_SHOP_PAGE_SIZE ? "" : String(s.pageSize) };
@@ -84,7 +86,7 @@ export async function ShopSearch({ searchParams, action }: { searchParams: Searc
           </Button>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-          <FilterSelect name="car" label="خودرو" value={s.carId} options={named(options.cars)} />
+          <CarBoxes key={`${cars.maker}|${cars.car}|${cars.type}`} tree={options.carTree} {...cars} className={`${selectClass} sm:w-44`} />
           <FilterSelect
             name="category"
             label="دسته"

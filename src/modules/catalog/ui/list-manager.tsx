@@ -33,18 +33,6 @@ function ItemForm({
         className="w-64"
         required
       />
-      {kind === "cars" && (
-        <Input
-          name="shortCode"
-          aria-label="کد انگلیسی خودرو"
-          title="برای کد کالاهای لیست قیمت، مثل RF.PR.012"
-          placeholder="PR"
-          dir="ltr"
-          maxLength={5}
-          defaultValue={item?.shortCode ?? ""}
-          className="w-20 uppercase"
-        />
-      )}
       {parents && (
         <select
           name="parentId"
