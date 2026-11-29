@@ -20,14 +20,29 @@ import { warehouses } from "@/modules/warehouses/schema";
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
-export const catalogCars = pgTable("catalog_cars", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  name: text("name").notNull().unique(),
-  // Short English code, e.g. «PR» for پراید: part of the codes the site makes for price-list
-  // goods (#3), like «RF.PR.012». Typed by the manager in «فهرست‌ها».
-  shortCode: text("short_code").unique(),
-  createdAt: createdAt(),
-});
+/**
+ * Cars as a tree (#13): maker (ایران خودرو) › car (دنا) › type (دنا پلاس توربو). Goods link to a car
+ * or a type. Only makers with `isVisible` show in the shop's boxes.
+ */
+export const catalogCars = pgTable(
+  "catalog_cars",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    kind: text("kind", { enum: ["maker", "car", "type"] }).notNull().default("car"),
+    // maker → null; car → its maker (null = «بدون کارخانه»); type → its car.
+    parentId: uuid("parent_id").references((): AnyPgColumn => catalogCars.id),
+    // Makers only: «نمایش در سایت».
+    isVisible: boolean("is_visible").notNull().default(false),
+    position: integer("position").notNull().default(0),
+    // Short English code, e.g. «PR» for پراید: part of the codes the site makes for price-list
+    // goods (#3), like «RF.PR.012». Typed by the manager in «فهرست‌ها».
+    shortCode: text("short_code").unique(),
+    createdAt: createdAt(),
+  },
+  // One name per parent (two makers cannot share a name; «دنا» the car and «دنا» the type can).
+  (t) => [unique("catalog_cars_parent_name").on(t.parentId, t.name).nullsNotDistinct()],
+);
 
 export const catalogBrands = pgTable("catalog_brands", {
   id: uuid("id").primaryKey().defaultRandom(),

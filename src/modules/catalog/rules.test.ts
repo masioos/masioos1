@@ -13,6 +13,12 @@ import {
   normalizeSearch,
   parseStockSheetRows,
   planStockImport,
+  carNodeSchema,
+  carsToCreate,
+  parentFits,
+  carLabel,
+  carMatchIds,
+  visibleTree,
   shopName,
   makeListCodes,
   withBrand,
@@ -591,5 +597,72 @@ describe("shopName", () => {
   it("shows the technical code at the end of the name, once", () => {
     expect(shopName("سیبک طبق پژو 405 - رفیع نیا", "RF.P405.001")).toBe("سیبک طبق پژو 405 - رفیع نیا RF.P405.001");
     expect(shopName("رله فن 0750401199", "0750401199")).toBe("رله فن 0750401199");
+  });
+});
+
+describe("car tree (#13)", () => {
+  const n = (id: string, name: string, kind: "maker" | "car" | "type", parentId: string | null, extra: { isVisible?: boolean; position?: number } = {}) => ({
+    id,
+    name,
+    kind,
+    parentId,
+    isVisible: extra.isVisible ?? false,
+    position: extra.position ?? 0,
+    shortCode: null,
+  });
+  const nodes = [
+    n("ik", "ایران خودرو", "maker", null, { isVisible: true }),
+    n("sp", "سایپا", "maker", null),
+    n("dena", "دنا", "car", "ik", { position: 1 }),
+    n("samand", "سمند", "car", "ik", { position: 0 }),
+    n("dena-t", "دنا پلاس توربو", "type", "dena"),
+    n("dena-p", "دنا پلاس", "type", "dena"),
+    n("pride", "پراید", "car", "sp"),
+    n("lost", "خودروی بی‌کارخانه", "car", null),
+  ];
+  it("a maker covers its cars and their types", () => {
+    expect(carMatchIds(nodes, "ik").sort()).toEqual(["dena", "dena-p", "dena-t", "samand"]);
+  });
+  it("a car covers itself and its types; a type covers itself and its car", () => {
+    expect(carMatchIds(nodes, "dena").sort()).toEqual(["dena", "dena-p", "dena-t"]);
+    expect(carMatchIds(nodes, "dena-t").sort()).toEqual(["dena", "dena-t"]);
+    expect(carMatchIds(nodes, "nope")).toEqual([]);
+  });
+  it("the shop shows ticked makers only, in the manager's order", () => {
+    const tree = visibleTree(nodes);
+    expect(tree.map((m) => m.name)).toEqual(["ایران خودرو"]);
+    expect(tree[0].cars.map((c) => c.name)).toEqual(["سمند", "دنا"]);
+    expect(tree[0].cars[1].types.map((t) => t.name)).toEqual(["دنا پلاس", "دنا پلاس توربو"]);
+  });
+  it("labels a type with the levels above it", () => {
+    expect(carLabel(nodes, "dena-t")).toBe("ایران خودرو › دنا › دنا پلاس توربو");
+    expect(carLabel(nodes, "lost")).toBe("خودروی بی‌کارخانه");
+  });
+});
+
+describe("car tree editing (#13)", () => {
+  it("a maker has no parent, a car a maker or none, a type a car", () => {
+    expect(parentFits("maker", null)).toBe(true);
+    expect(parentFits("maker", "maker")).toBe(false);
+    expect(parentFits("car", "maker")).toBe(true);
+    expect(parentFits("car", null)).toBe(true);
+    expect(parentFits("car", "car")).toBe(false);
+    expect(parentFits("type", "car")).toBe(true);
+    expect(parentFits("type", null)).toBe(false);
+  });
+  it("checks the name and the car's English code", () => {
+    expect(carNodeSchema.parse({ kind: "car", name: " دنا ", shortCode: "dn" })).toMatchObject({ name: "دنا", shortCode: "DN" });
+    expect(carNodeSchema.safeParse({ kind: "car", name: "د" }).success).toBe(false);
+    expect(carNodeSchema.safeParse({ kind: "car", name: "دنا", shortCode: "دنا" }).success).toBe(false);
+  });
+});
+
+describe("cars named in a file (#13)", () => {
+  const makers = [{ id: "m1", name: "ام وی ام" }];
+  it("a known car is used; an unknown one is made with no maker", () => {
+    expect(carsToCreate(["سمند", "خودروی تازه", "خودروی تازه"], ["سمند"], makers)).toEqual([{ name: "خودروی تازه", parentId: null }]);
+  });
+  it("a car named like a maker goes under that maker", () => {
+    expect(carsToCreate(["ام وی ام"], [], makers)).toEqual([{ name: "ام وی ام", parentId: "m1" }]);
   });
 });

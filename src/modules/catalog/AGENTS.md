@@ -42,6 +42,18 @@ Files live in `UPLOAD_DIR` (`./uploads` in dev, the `uploads` volume in producti
 Names are `<uuid>.<jpg|png|webp>`; the type comes from the file bytes. Max 5 MB, 6 per product.
 Served by `src/app/media/[file]/route.ts` through `readPhoto`.
 
+## Car tree (#13)
+
+- `catalog_cars` is a tree: `kind` maker › car › type (`parent_id`), unique (parent, name). Makers have
+  `is_visible` («نمایش در سایت», all off at first); only those show in the shop's three boxes
+  (`visibleTree`). Goods link to a car or a type; a choice covers `carMatchIds` (maker → its cars and
+  types, car → itself and types, type → itself and its car).
+- The list came from `data/cars.json` (119 makers from khodrobank.com, main Iranian models), loaded by
+  migration 0019 (`scripts/cars-seed-sql.mjs`); the 17 first cars were moved under their makers.
+- Imports find cars by name **at car level**; an unknown one becomes a car with no maker («بدون کارخانه»).
+- «فهرست‌ها» › «خودروها» (`ui/car-tree.tsx`): search, a closed row per maker with its tick, rename/add
+  at every level, the English code on cars (`saveCarNode`, `parentFits`).
+
 ## PDF price lists (#3)
 
 - The panel's «به‌روز کردن موجودی» takes an Excel stock sheet **or** a readable PDF price list (≤ 10 MB).

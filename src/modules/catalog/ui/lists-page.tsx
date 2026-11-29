@@ -1,10 +1,11 @@
-import { listItems } from "../service";
+import { listCarNodes, listItems } from "../service";
+import { CarTreeEditor } from "./car-tree";
 import { ListManager } from "./list-manager";
 
 // Admin: the lists staff define once (cars, brands, countries, categories, part groups).
 export async function CatalogLists() {
   const [cars, brands, countries, categories, partGroups] = await Promise.all([
-    listItems("cars"),
+    listCarNodes(),
     listItems("brands"),
     listItems("countries"),
     listItems("categories"),
@@ -12,7 +13,7 @@ export async function CatalogLists() {
   ]);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      <ListManager kind="cars" title="خودروها" items={cars} />
+      <CarTreeEditor nodes={cars} />
       <ListManager kind="brands" title="برندها" items={brands} />
       <ListManager kind="countries" title="کشورهای سازنده" items={countries} />
       <ListManager kind="categories" title="دسته‌ها" items={categories} />

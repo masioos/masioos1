@@ -18,6 +18,12 @@ import {
   PHOTO_CONTENT_TYPES,
   planIsacoPrices,
   planStockImport,
+  parentFits,
+  carLabel,
+  carMatchIds,
+  carsToCreate,
+  visibleTree,
+  type CarNode,
   makeListCodes,
   withBrand,
   waitingToApply,
@@ -83,13 +89,12 @@ function likeContains(word: string): string {
 // ── Lists: cars, brands, countries, categories, part groups ───────────────────────────
 
 const listTables = {
-  cars: catalogCars,
   brands: catalogBrands,
   countries: catalogCountries,
   partGroups: catalogPartGroups,
 } as const;
 
-export type ListItem = { id: string; name: string; parentId?: string | null; shortCode?: string | null };
+export type ListItem = { id: string; name: string; parentId?: string | null };
 
 export async function listItems(kind: ListKind): Promise<ListItem[]> {
   if (kind === "categories") {
@@ -97,12 +102,6 @@ export async function listItems(kind: ListKind): Promise<ListItem[]> {
       .select({ id: catalogCategories.id, name: catalogCategories.name, parentId: catalogCategories.parentId })
       .from(catalogCategories)
       .orderBy(asc(catalogCategories.name));
-  }
-  if (kind === "cars") {
-    return db
-      .select({ id: catalogCars.id, name: catalogCars.name, shortCode: catalogCars.shortCode })
-      .from(catalogCars)
-      .orderBy(asc(catalogCars.name));
   }
   const t = listTables[kind];
   return db.select({ id: t.id, name: t.name }).from(t).orderBy(asc(t.name));
@@ -138,12 +137,6 @@ export async function saveListItem(input: ListItemInput): Promise<Result> {
       const values = { name: input.name, parentId: input.parentId };
       if (input.id) await db.update(catalogCategories).set(values).where(eq(catalogCategories.id, input.id));
       else await db.insert(catalogCategories).values(values);
-      return { ok: true };
-    }
-    if (input.kind === "cars") {
-      const values = { name: input.name, shortCode: input.shortCode };
-      if (input.id) await db.update(catalogCars).set(values).where(eq(catalogCars.id, input.id));
-      else await db.insert(catalogCars).values(values);
       return { ok: true };
     }
     const t = listTables[input.kind];
@@ -531,7 +524,10 @@ async function listCodesFor(
   if (!w.codePrefix) {
     const cars = [...new Set(need.flatMap((r) => (r.car ? [r.car] : [])))];
     const known = cars.length
-      ? await q.select({ name: catalogCars.name, shortCode: catalogCars.shortCode }).from(catalogCars).where(inArray(catalogCars.name, cars))
+      ? await q
+          .select({ name: catalogCars.name, shortCode: catalogCars.shortCode })
+          .from(catalogCars)
+          .where(and(eq(catalogCars.kind, "car"), inArray(catalogCars.name, cars)))
       : [];
     const coded = new Set(known.filter((c) => c.shortCode).map((c) => c.name));
     return {
@@ -541,7 +537,7 @@ async function listCodesFor(
     };
   }
   const [cars, used] = await Promise.all([
-    q.select({ name: catalogCars.name, shortCode: catalogCars.shortCode }).from(catalogCars),
+    q.select({ name: catalogCars.name, shortCode: catalogCars.shortCode }).from(catalogCars).where(eq(catalogCars.kind, "car")),
     q.select({ code: catalogProducts.code }).from(catalogProducts).where(ilike(catalogProducts.code, `${w.codePrefix}.%`)),
   ]);
   const res = makeListCodes(
@@ -672,10 +668,15 @@ export async function importStockSheet(
     for (const [name, shortCode] of opts.given?.cars ?? []) {
       const [taken] = await tx.select({ name: catalogCars.name }).from(catalogCars).where(eq(catalogCars.shortCode, shortCode));
       if (taken && taken.name !== name) return { ok: false as const, error: `کد «${shortCode}» مال خودروی «${taken.name}» است. کد دیگری بنویسید.` };
-      await tx
-        .insert(catalogCars)
-        .values({ name, shortCode })
-        .onConflictDoUpdate({ target: catalogCars.name, set: { shortCode }, setWhere: isNull(catalogCars.shortCode) });
+      const [car] = await tx
+        .select({ id: catalogCars.id, shortCode: catalogCars.shortCode })
+        .from(catalogCars)
+        .where(and(eq(catalogCars.kind, "car"), eq(catalogCars.name, name)));
+      if (!car) {
+        const [toMake] = carsToCreate([name], [], await makersNamed(tx, [name]));
+        await tx.insert(catalogCars).values({ ...toMake, kind: "car", shortCode });
+      }
+      else if (!car.shortCode) await tx.update(catalogCars).set({ shortCode }).where(eq(catalogCars.id, car.id));
     }
     const listCodes = await listCodesFor(tx, w, [...plan.create, ...resolved.filter((r) => oldCodes.has(r.code))]);
     if (!listCodes.ok) return { ok: false as const, error: listCodes.error };
@@ -701,10 +702,26 @@ export async function importStockSheet(
     // Cars named in the rows we write: create the missing ones, then map name → id.
     const used = [...plan.create, ...plan.matched.map((m) => m.row)];
     const carNames = [...new Set(used.map((r) => r.car).filter((c): c is string => !!c))];
-    if (carNames.length > 0) await tx.insert(catalogCars).values(carNames.map((name) => ({ name }))).onConflictDoNothing();
-    const cars = carNames.length
-      ? await tx.select({ id: catalogCars.id, name: catalogCars.name }).from(catalogCars).where(inArray(catalogCars.name, carNames))
+    const known = carNames.length
+      ? await tx
+          .select({ id: catalogCars.id, name: catalogCars.name })
+          .from(catalogCars)
+          .where(and(eq(catalogCars.kind, "car"), inArray(catalogCars.name, carNames)))
       : [];
+    // A car the list does not have yet: a car with no maker («بدون کارخانه» in «فهرست‌ها»).
+    const missingCars = carsToCreate(
+      carNames,
+      known.map((k) => k.name),
+      await makersNamed(tx, carNames),
+    );
+    const made = missingCars.length
+      ? await tx
+          .insert(catalogCars)
+          .values(missingCars.map((c) => ({ ...c, kind: "car" as const })))
+          .onConflictDoNothing()
+          .returning({ id: catalogCars.id, name: catalogCars.name })
+      : [];
+    const cars = [...known, ...made];
     const carId = new Map(cars.map((c) => [c.name, c.id]));
     const links: { productId: string; carId: string }[] = [];
     const link = (productId: string, car: string | null) => {
@@ -868,6 +885,7 @@ function shopQuery() {
 
 export type ShopSearch = {
   q?: string;
+  /** The most precise of the shop's boxes: a maker, a car or a type (#13). */
   carId?: string;
   categoryId?: string;
   brandId?: string;
@@ -880,8 +898,11 @@ export async function searchProducts(s: ShopSearch): Promise<{ items: ShopProduc
   const where: SQL[] = [eq(catalogProducts.isActive, true)];
   for (const w of searchWords(s.q ?? "")) where.push(ilike(catalogProducts.searchText, likeContains(w)));
   if (s.carId) {
+    const ids = carMatchIds(await listCarNodes(), s.carId);
     where.push(
-      sql`exists (select 1 from ${catalogProductCars} where ${catalogProductCars.productId} = ${catalogProducts.id} and ${catalogProductCars.carId} = ${s.carId})`,
+      ids.length > 0
+        ? sql`exists (select 1 from ${catalogProductCars} where ${catalogProductCars.productId} = ${catalogProducts.id} and ${inArray(catalogProductCars.carId, ids)})`
+        : sql`false`,
     );
   }
   if (s.categoryId) {
@@ -968,25 +989,45 @@ export async function listOtherModels(productId: string, partGroupId: string | n
 }
 
 export async function listFilterOptions() {
-  const [cars, categories, brands, countries] = await Promise.all([
-    listItems("cars"),
+  const [nodes, categories, brands, countries] = await Promise.all([
+    listCarNodes(),
     listItems("categories"),
     listItems("brands"),
     listItems("countries"),
   ]);
-  return { cars, categories, brands, countries };
+  return { carTree: visibleTree(nodes), categories, brands, countries };
+}
+
+/** Every maker, car and type (#13): about 200 rows, read whole. */
+export async function listCarNodes(): Promise<CarNode[]> {
+  return db
+    .select({
+      id: catalogCars.id,
+      name: catalogCars.name,
+      kind: catalogCars.kind,
+      parentId: catalogCars.parentId,
+      isVisible: catalogCars.isVisible,
+      position: catalogCars.position,
+      shortCode: catalogCars.shortCode,
+    })
+    .from(catalogCars);
 }
 
 /** Everything the product form needs for its drop-downs. */
 export async function listProductFormOptions() {
-  const [warehouses, cars, categories, brands, countries, partGroups] = await Promise.all([
+  const [warehouses, nodes, categories, brands, countries, partGroups] = await Promise.all([
     listWarehouses(),
-    listItems("cars"),
+    listCarNodes(),
     listItems("categories"),
     listItems("brands"),
     listItems("countries"),
     listItems("partGroups"),
   ]);
+  // Cars and types (not makers), named with their levels and sorted by them.
+  const cars = nodes
+    .filter((n) => n.kind !== "maker")
+    .map((n) => ({ id: n.id, name: carLabel(nodes, n.id) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "fa"));
   return {
     warehouses: warehouses.map((w) => ({ id: w.id, name: w.name })),
     cars,
@@ -1215,4 +1256,56 @@ export async function chooseIsacoWarehouse(warehouseId: string): Promise<Result>
   // Waiting big jumps were for the old ISACO warehouse's goods: they no longer apply.
   await db.delete(catalogIsacoWaiting);
   return { ok: true };
+}
+
+// ── Car tree editing (#13) ──────────────────────────────────────────────────────────────
+
+/** Adds (no id) or changes one maker, car or type. The English code is for cars only. */
+export async function saveCarNode(input: {
+  id?: string | null;
+  kind: CarNode["kind"];
+  name: string;
+  parentId?: string | null;
+  shortCode: string | null;
+}): Promise<Result> {
+  const parentId = input.kind === "maker" ? null : (input.parentId ?? null);
+  const nodes = await listCarNodes();
+  const parent = parentId ? nodes.find((n) => n.id === parentId) : null;
+  if (parentId && !parent) return { ok: false, error: MISSING };
+  if (!parentFits(input.kind, parent?.kind ?? null)) return { ok: false, error: "این سطح نمی‌تواند زیر آن باشد" };
+  const values = {
+    name: input.name,
+    parentId,
+    ...(input.kind === "car" ? { shortCode: input.shortCode } : {}),
+  };
+  try {
+    if (input.id) {
+      const node = nodes.find((n) => n.id === input.id);
+      if (!node || node.kind !== input.kind) return { ok: false, error: MISSING };
+      await db.update(catalogCars).set(values).where(eq(catalogCars.id, input.id));
+    } else {
+      await db.insert(catalogCars).values({ ...values, kind: input.kind });
+    }
+    return { ok: true };
+  } catch (e) {
+    if (uniqueViolation(e) !== null) return { ok: false, error: "این نام (یا کد انگلیسی) همین‌جا هست" };
+    throw e;
+  }
+}
+
+/** «نمایش در سایت» of one maker. */
+export async function setMakerVisible(id: string, visible: boolean) {
+  await db
+    .update(catalogCars)
+    .set({ isVisible: visible })
+    .where(and(eq(catalogCars.id, id), eq(catalogCars.kind, "maker")));
+}
+
+/** Makers whose name is one of these (a file's car named like a maker goes under it). */
+async function makersNamed(q: Pick<typeof db, "select">, names: string[]) {
+  if (names.length === 0) return [];
+  return q
+    .select({ id: catalogCars.id, name: catalogCars.name })
+    .from(catalogCars)
+    .where(and(eq(catalogCars.kind, "maker"), inArray(catalogCars.name, names)));
 }

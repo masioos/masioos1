@@ -169,7 +169,8 @@ export const productFormSchema = z.object({
 
 export type ProductInput = z.infer<typeof productFormSchema>;
 
-export const listKinds = ["cars", "brands", "countries", "categories", "partGroups"] as const;
+// Cars are not here: the car tree (#13) has its own form, saveCarNodeAction.
+export const listKinds = ["brands", "countries", "categories", "partGroups"] as const;
 export type ListKind = (typeof listKinds)[number];
 
 export const listItemSchema = z.object({
@@ -177,13 +178,6 @@ export const listItemSchema = z.object({
   id: optionalId,
   name: z.string().transform(normalizeName).pipe(z.string().min(2, "نام حداقل ۲ حرف است").max(200)),
   parentId: optionalId,
-  // Cars only: a short English code, e.g. «PR» (#3). Empty = none.
-  shortCode: z
-    .string()
-    .default("")
-    .transform((s) => s.trim().toUpperCase())
-    .pipe(z.string().regex(/^[A-Z0-9]{0,5}$/, "کد خودرو فقط ۱ تا ۵ حرف یا عدد انگلیسی است، مثل PR"))
-    .transform((s) => s || null),
 });
 
 export type ListItemInput = z.infer<typeof listItemSchema>;
@@ -721,4 +715,103 @@ export function makeListCodes(
 /** The name the shop shows: the technical code at the end, as parts shops do («… 0750401199»). */
 export function shopName(name: string, code: string): string {
   return name.includes(code) ? name : `${name} ${code}`;
+}
+
+// ── Car tree (#13): maker › car › type ────────────────────────────────────────────────
+
+export type CarKind = "maker" | "car" | "type";
+export type CarNode = {
+  id: string;
+  name: string;
+  kind: CarKind;
+  parentId: string | null;
+  isVisible: boolean;
+  position: number;
+  shortCode: string | null;
+};
+
+const byPlace = (a: CarNode, b: CarNode) => a.position - b.position || a.name.localeCompare(b.name, "fa");
+
+/**
+ * The car ids a choice in the shop covers: a maker → its cars and their types; a car → itself and
+ * its types; a type → itself and its car (goods linked to the car fit all its types).
+ */
+export function carMatchIds(nodes: readonly CarNode[], id: string): string[] {
+  const node = nodes.find((n) => n.id === id);
+  if (!node) return [];
+  const children = (pid: string) => nodes.filter((n) => n.parentId === pid);
+  if (node.kind === "maker") {
+    const cars = children(node.id);
+    return [...cars.map((c) => c.id), ...cars.flatMap((c) => children(c.id).map((t) => t.id))];
+  }
+  if (node.kind === "car") return [node.id, ...children(node.id).map((t) => t.id)];
+  return node.parentId ? [node.id, node.parentId] : [node.id];
+}
+
+export type CarTree = { id: string; name: string; cars: { id: string; name: string; types: { id: string; name: string }[] }[] }[];
+
+/** The shop's boxes: ticked makers only, with their cars and types, in the manager's order. */
+export function visibleTree(nodes: readonly CarNode[]): CarTree {
+  const children = (pid: string, kind: CarKind) => nodes.filter((n) => n.parentId === pid && n.kind === kind).sort(byPlace);
+  return nodes
+    .filter((n) => n.kind === "maker" && n.isVisible)
+    .sort(byPlace)
+    .map((m) => ({
+      id: m.id,
+      name: m.name,
+      cars: children(m.id, "car").map((c) => ({
+        id: c.id,
+        name: c.name,
+        types: children(c.id, "type").map((t) => ({ id: t.id, name: t.name })),
+      })),
+    }));
+}
+
+/** «ایران خودرو › دنا › دنا پلاس» — a car or type with the levels above it (admin lists). */
+export function carLabel(nodes: readonly CarNode[], id: string): string {
+  const names: string[] = [];
+  let n = nodes.find((x) => x.id === id);
+  while (n) {
+    names.unshift(n.name);
+    const pid: string | null = n.parentId;
+    n = pid ? nodes.find((x) => x.id === pid) : undefined;
+  }
+  return names.join(" › ");
+}
+
+/** One maker, car or type typed in «فهرست‌ها» › «خودروها». */
+export const carNodeSchema = z.object({
+  id: optionalId,
+  kind: z.enum(["maker", "car", "type"]),
+  name: z.string().transform(normalizeName).pipe(z.string().min(2, "نام حداقل ۲ حرف است").max(200)),
+  parentId: optionalId,
+  shortCode: z
+    .string()
+    .default("")
+    .transform((s) => s.trim().toUpperCase())
+    .pipe(z.string().regex(/^[A-Z0-9]{0,5}$/, "کد خودرو فقط ۱ تا ۵ حرف یا عدد انگلیسی است، مثل PR"))
+    .transform((s) => s || null),
+});
+
+/** A maker has no parent; a car's parent is a maker (or none: «بدون کارخانه»); a type's is a car. */
+export function parentFits(kind: CarKind, parentKind: CarKind | null): boolean {
+  if (kind === "maker") return parentKind === null;
+  if (kind === "car") return parentKind === null || parentKind === "maker";
+  return parentKind === "car";
+}
+
+/**
+ * Car names from a file that the tree has no car for yet (#13). Each is made as a car; when a
+ * maker has the very same name (e.g. «ام وی ام»), the car goes under that maker, since a car
+ * with no maker may not share a maker's name.
+ */
+export function carsToCreate(
+  names: readonly string[],
+  knownCars: readonly string[],
+  makers: readonly { id: string; name: string }[],
+): { name: string; parentId: string | null }[] {
+  const known = new Set(knownCars);
+  return [...new Set(names)]
+    .filter((n) => !known.has(n))
+    .map((name) => ({ name, parentId: makers.find((m) => m.name === name)?.id ?? null }));
 }
