@@ -102,6 +102,8 @@ export const catalogProducts = pgTable(
     fromSheet: boolean("from_sheet").notNull().default(false),
     // A PDF price-list good (#3): normalized name + car, how the next list finds it. null otherwise.
     listKey: text("list_key"),
+    /** «مناسبه» (#30): when the manager first pressed «تکمیل شد» for its cars; null = «❌ ناقص». */
+    fitsCheckedAt: timestamp("fits_checked_at", { withTimezone: true }),
     // Sold per piece (عدد) or per pair (جفت). Prices are per unit.
     unit: text("unit", { enum: ["piece", "pair"] }).notNull().default("piece"),
     // normalizeSearch(name + code + brand). Written by the app on every save, so search is one ILIKE.

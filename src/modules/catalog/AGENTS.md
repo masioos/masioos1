@@ -98,3 +98,9 @@ Price lists per warehouse (#3), ISACO robot (#22), Torob (#7). No delete of prod
 - «کالاها» loads every product at once (`listAllProductsAdmin`) and `ui/goods-table.tsx` filters and sorts in the browser (`filterGoods`, `sortGoodsByName`). Fine for a few thousand goods; past that, move filters to the server.
 - The manager edits name and technical code in place (`saveProductCellAction`, autosave); sellers get read-only cells.
 - A good from a warehouse file (`from_sheet` or `list_key`) keeps « - <warehouse>» at the end of its name (`nameForSave`).
+
+## «مناسبه» (#30)
+
+- `catalog_products.fits_checked_at`: null = «❌ ناقص»; set the first time the manager presses «تکمیل شد» in the window (`ui/fits-window.tsx`, `saveProductFitsAction`). The ticked cars and types replace the product's `catalog_product_cars`.
+- Ticks only on cars and types (`fitsIdsOk`); makers just open and close.
+- Imports never add a file's car to a product that is «✅ تکمیل»: the manager's ticks win.

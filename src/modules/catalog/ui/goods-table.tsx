@@ -10,9 +10,11 @@ import {
   formatToman,
   NO_GOODS_FILTERS,
   sortGoodsByName,
+  type CarNode,
   type GoodsFilters,
   type GoodsRow,
 } from "../rules";
+import { FitsCell, useCarKids } from "./fits-window";
 import { FlagButton } from "./flag-button";
 import { selectClass } from "./options";
 
@@ -108,13 +110,17 @@ function EditCell({ id, field, value }: { id: string; field: "name" | "code"; va
 
 export function GoodsTable({
   rows,
+  carNodes,
   manager,
   showPurchase,
 }: {
   rows: GoodsRow[];
+  /** The whole car tree, for the «مناسبه» window (#30). */
+  carNodes: CarNode[];
   manager: boolean;
   showPurchase: boolean;
 }) {
+  const kids = useCarKids(carNodes);
   const [f, setF] = useState<GoodsFilters>(NO_GOODS_FILTERS);
   const [dir, setDir] = useState<"asc" | "desc">("asc");
   const set = (k: keyof GoodsFilters) => (e: { currentTarget: { value: string } }) =>
@@ -160,6 +166,7 @@ export function GoodsTable({
               <th className="p-2">انبار</th>
               {showPurchase && <th className="p-2">قیمت خرید</th>}
               <th className="p-2">قیمت سایت</th>
+              <th className="p-2">مناسبه</th>
               <th className="p-2">وضعیت</th>
               <th className="p-2">موجودی</th>
             </tr>
@@ -193,6 +200,13 @@ export function GoodsTable({
               {showPurchase && <th />}
               <th />
               <th className="p-1">
+                <select value={f.fits} onChange={set("fits")} aria-label="فیلتر مناسبه" className={`${selectClass} bg-white`}>
+                  <option value="">همه</option>
+                  <option value="todo">❌ ناقص</option>
+                  <option value="done">✅ تکمیل</option>
+                </select>
+              </th>
+              <th className="p-1">
                 <select value={f.status} onChange={set("status")} aria-label="فیلتر وضعیت" className={`${selectClass} bg-white`}>
                   <option value="">همه</option>
                   <option value="active">فعال</option>
@@ -211,7 +225,7 @@ export function GoodsTable({
           <tbody>
             {shown.length === 0 && (
               <tr>
-                <td colSpan={showPurchase ? 8 : 7} className="p-4 text-center">
+                <td colSpan={showPurchase ? 9 : 8} className="p-4 text-center">
                   کالایی پیدا نشد.
                 </td>
               </tr>
@@ -243,6 +257,16 @@ export function GoodsTable({
                 <td className="p-2">{p.warehouseName}</td>
                 {showPurchase && <td className="p-2">{price(p.purchasePriceToman)}</td>}
                 <td className="p-2">{price(p.shopPriceToman)}</td>
+                <td className="p-2">
+                  <FitsCell
+                    productId={p.id}
+                    productName={p.name}
+                    done={p.fitsDone}
+                    carIds={p.carIds}
+                    kids={kids}
+                    manager={manager}
+                  />
+                </td>
                 <td className="p-2">
                   {manager ? <FlagButton id={p.id} flag="isActive" value={p.isActive} /> : p.isActive ? "فعال" : "غیرفعال"}
                 </td>

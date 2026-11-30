@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import { env } from "@/env";
 import { getIsacoWarehouseId, setIsacoWarehouseId } from "@/modules/settings";
@@ -24,6 +24,9 @@ import {
   carLabel,
   carMatchIds,
   carsToCreate,
+  fitsIdsOk,
+  linksToAdd,
+  shopCarLabel,
   visibleTree,
   type CarNode,
   makeListCodes,
@@ -232,7 +235,13 @@ async function recordPriceChanges(
   }
 }
 
-export async function updateProduct(id: string, input: ProductInput, staffId: string): Promise<Result> {
+export async function updateProduct(
+  id: string,
+  input: ProductInput,
+  staffId: string,
+  /** false: the form's car ticks were left as loaded — keep the links (the «مناسبه» window may have changed them). */
+  carsChanged = true,
+): Promise<Result> {
   const brand = await brandName(input.brandId);
   try {
     const found = await db.transaction(async (tx) => {
@@ -249,9 +258,11 @@ export async function updateProduct(id: string, input: ProductInput, staffId: st
         .returning({ id: catalogProducts.id });
       if (updated.length === 0) return false;
       await recordPriceChanges(tx, [{ productId: id, oldToman: before.price, newToman: input.purchasePriceToman }], "hand", staffId);
-      await tx.delete(catalogProductCars).where(eq(catalogProductCars.productId, id));
-      if (input.carIds.length > 0) {
-        await tx.insert(catalogProductCars).values(input.carIds.map((carId) => ({ productId: id, carId })));
+      if (carsChanged) {
+        await tx.delete(catalogProductCars).where(eq(catalogProductCars.productId, id));
+        if (input.carIds.length > 0) {
+          await tx.insert(catalogProductCars).values(input.carIds.map((carId) => ({ productId: id, carId })));
+        }
       }
       return true;
     });
@@ -756,8 +767,22 @@ export async function importStockSheet(
       created += rowsMade.length;
     }
 
-    for (let i = 0; i < links.length; i += 1000) {
-      await tx.insert(catalogProductCars).values(links.slice(i, i + 1000)).onConflictDoNothing();
+    // «مناسبه» (#30): a product the manager marked «✅ تکمیل» keeps exactly his ticks; the file's
+    // car is not added back to it.
+    const linked = [...new Set(links.map((l) => l.productId))];
+    const checked = new Set<string>();
+    for (let i = 0; i < linked.length; i += 1000) {
+      const rows = await tx
+        .select({ id: catalogProducts.id })
+        .from(catalogProducts)
+        .where(and(inArray(catalogProducts.id, linked.slice(i, i + 1000)), isNotNull(catalogProducts.fitsCheckedAt)))
+        // Locked: a «تکمیل شد» saved meanwhile waits, so an unticked file car cannot come back.
+        .for("update");
+      for (const r of rows) checked.add(r.id);
+    }
+    const toLink = linksToAdd(links, checked);
+    for (let i = 0; i < toLink.length; i += 1000) {
+      await tx.insert(catalogProductCars).values(toLink.slice(i, i + 1000)).onConflictDoNothing();
     }
 
     return {
@@ -889,7 +914,8 @@ export type ShopProductDetails = ShopProduct & {
   description: string;
   categoryName: string | null;
   partGroupId: string | null;
-  cars: string[];
+  /** Fitting cars and types, named for the shop (#30). */
+  cars: { id: string; label: string }[];
   photos: string[];
 };
 
@@ -907,20 +933,19 @@ export async function getProductByCode(code: string): Promise<ShopProductDetails
     .from(catalogProducts)
     .leftJoin(catalogCategories, eq(catalogCategories.id, catalogProducts.categoryId))
     .where(eq(catalogProducts.id, row.id));
-  const [cars, photos, [shop]] = await Promise.all([
-    db
-      .select({ name: catalogCars.name })
-      .from(catalogProductCars)
-      .innerJoin(catalogCars, eq(catalogCars.id, catalogProductCars.carId))
-      .where(eq(catalogProductCars.productId, row.id))
-      .orderBy(asc(catalogCars.name)),
+  const [cars, nodes, photos, [shop]] = await Promise.all([
+    db.select({ id: catalogProductCars.carId }).from(catalogProductCars).where(eq(catalogProductCars.productId, row.id)),
+    listCarNodes(),
     listPhotos(row.id),
     toShop([row]),
   ]);
   return {
     ...shop,
     ...details,
-    cars: cars.map((c) => c.name),
+    cars: cars
+      .map((c) => ({ id: c.id, label: shopCarLabel(nodes, c.id) }))
+      .filter((c) => c.label)
+      .sort((a, b) => a.label.localeCompare(b.label, "fa")),
     photos: photos.map((p) => p.fileName),
   };
 }
@@ -1280,18 +1305,24 @@ export async function listAllProductsAdmin(): Promise<GoodsRow[]> {
         isUnavailable: catalogProducts.isUnavailable,
         fromSheet: catalogProducts.fromSheet,
         listKey: catalogProducts.listKey,
+        fitsCheckedAt: catalogProducts.fitsCheckedAt,
       })
       .from(catalogProducts)
       .leftJoin(catalogBrands, eq(catalogBrands.id, catalogProducts.brandId))
       .orderBy(asc(catalogProducts.name)),
     listWarehouses(),
   ]);
+  const links = await db.select({ productId: catalogProductCars.productId, carId: catalogProductCars.carId }).from(catalogProductCars);
+  const carsOf = new Map<string, string[]>();
+  for (const l of links) carsOf.set(l.productId, [...(carsOf.get(l.productId) ?? []), l.carId]);
   const byId = new Map(warehouses.map((w) => [w.id, w]));
-  return rows.map(({ fromSheet, listKey, ...r }) => ({
+  return rows.map(({ fromSheet, listKey, fitsCheckedAt, ...r }) => ({
     ...r,
     warehouseName: byId.get(r.warehouseId)?.name ?? "",
     shopPriceToman: shopPriceToman(r.purchasePriceToman, byId.get(r.warehouseId)?.profitBp ?? 0),
     fromFile: fromSheet || listKey !== null,
+    fitsDone: fitsCheckedAt !== null,
+    carIds: carsOf.get(r.id) ?? [],
   }));
 }
 
@@ -1336,4 +1367,23 @@ export async function saveProductCell(input: { id: string; field: "name" | "code
     if (uniqueViolation(e) !== null) return { ok: false, error: DUPLICATE_CODE };
     throw e;
   }
+}
+
+// ── «مناسبه» (#30) ─────────────────────────────────────────────────────────────────────
+
+/** The manager's ticks for one product: its cars become exactly these, and it is «✅ تکمیل». */
+export async function saveProductFits(id: string, carIds: string[]): Promise<Result> {
+  if (!fitsIdsOk(await listCarNodes(), carIds)) return { ok: false, error: "خودروی انتخاب‌شده پیدا نشد؛ صفحه را دوباره باز کنید" };
+  const found = await db.transaction(async (tx) => {
+    const [p] = await tx.select({ id: catalogProducts.id }).from(catalogProducts).where(eq(catalogProducts.id, id)).for("update");
+    if (!p) return false;
+    await tx.delete(catalogProductCars).where(eq(catalogProductCars.productId, id));
+    if (carIds.length > 0) await tx.insert(catalogProductCars).values(carIds.map((carId) => ({ productId: id, carId })));
+    await tx
+      .update(catalogProducts)
+      .set({ fitsCheckedAt: sql`coalesce(${catalogProducts.fitsCheckedAt}, now())`, updatedAt: new Date() })
+      .where(eq(catalogProducts.id, id));
+    return true;
+  });
+  return found ? { ok: true } : { ok: false, error: "کالا پیدا نشد" };
 }

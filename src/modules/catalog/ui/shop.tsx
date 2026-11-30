@@ -183,8 +183,8 @@ export async function ProductDetails({
               <h2 className="font-medium">خودروهای سازگار</h2>
               <ul className="flex flex-wrap gap-2">
                 {product.cars.map((c) => (
-                  <li key={c} className="bg-muted rounded-md px-2 py-1 text-sm">
-                    {c}
+                  <li key={c.id} className="bg-muted rounded-md px-2 py-1 text-sm">
+                    {c.label}
                   </li>
                 ))}
               </ul>
