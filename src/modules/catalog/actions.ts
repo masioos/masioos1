@@ -9,6 +9,7 @@ import {
   isValidCode,
   listItemSchema,
   parseStockSheetRows,
+  productCellSchema,
   productFlagsSchema,
   productFormSchema,
   type StockRowError,
@@ -29,6 +30,7 @@ import {
   warehouseExists,
   removePhoto,
   saveListItem,
+  saveProductCell,
   setProductFlag,
   updateProduct,
   type ImportReport,
@@ -293,4 +295,19 @@ export async function setMakerVisibleAction(formData: FormData): Promise<{ error
   await setMakerVisible(parsed.data.id, parsed.data.visible === "true");
   refreshAll();
   return {};
+}
+
+// ── Goods table (#29) ──────────────────────────────────────────────────────────────────
+
+export type CellState = { ok?: boolean; error?: string; value?: string };
+
+/** A name or technical code typed in «کالاها»; saves by itself. Manager only. */
+export async function saveProductCellAction(formData: FormData): Promise<CellState> {
+  await requireManager();
+  const parsed = productCellSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const res = await saveProductCell(parsed.data);
+  if (!res.ok) return { error: res.error };
+  refreshAll();
+  return { ok: true, value: res.value };
 }

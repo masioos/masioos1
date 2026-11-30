@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSearchText,
+  filterGoods,
+  nameForSave,
+  NO_GOODS_FILTERS,
+  productCellSchema,
+  sortGoodsByName,
+  type GoodsRow,
   canAddToCart,
   detectImageType,
   formatToman,
@@ -664,5 +670,61 @@ describe("cars named in a file (#13)", () => {
   });
   it("a car named like a maker goes under that maker", () => {
     expect(carsToCreate(["ام وی ام"], [], makers)).toEqual([{ name: "ام وی ام", parentId: "m1" }]);
+  });
+});
+
+describe("goods table (#29)", () => {
+  const row = (o: Partial<GoodsRow>): GoodsRow => ({
+    id: "1",
+    code: "0690500399",
+    name: "آینه داخل - پژو 405 - ایساکو",
+    brandName: "ایساکو",
+    warehouseId: "w1",
+    warehouseName: "ایساکو",
+    purchasePriceToman: 1000,
+    shopPriceToman: 1100,
+    isActive: true,
+    isUnavailable: false,
+    fromFile: true,
+    ...o,
+  });
+  const rows = [
+    row({ id: "a" }),
+    row({ id: "b", code: "RF.P405.001", name: "لنت ترمز - پژو 405 - رفیع نیا", brandName: "رفیع نیا", warehouseId: "w2", isUnavailable: true }),
+    row({ id: "c", code: "X1", name: "يك آينه دستی", brandName: null, fromFile: false, isActive: false }),
+  ];
+  const ids = (f: Partial<typeof NO_GOODS_FILTERS>) => filterGoods(rows, { ...NO_GOODS_FILTERS, ...f }).map((r) => r.id);
+
+  it("filters by code and by name words, with Arabic letters and digits made the same", () => {
+    expect(ids({ code: "p405" })).toEqual(["b"]);
+    expect(ids({ name: "آینه" })).toEqual(["a", "c"]);
+    expect(ids({ name: "یک آینه" })).toEqual(["c"]);
+    expect(ids({ name: "پژو ۴۰۵" })).toEqual(["a", "b"]);
+  });
+  it("filters by brand (or no brand), warehouse, status and stock, all together", () => {
+    expect(ids({ brand: "رفیع نیا" })).toEqual(["b"]);
+    expect(ids({ brand: "-" })).toEqual(["c"]);
+    expect(ids({ warehouse: "w1" })).toEqual(["a", "c"]);
+    expect(ids({ status: "inactive" })).toEqual(["c"]);
+    expect(ids({ stock: "unavailable" })).toEqual(["b"]);
+    expect(ids({ warehouse: "w1", status: "active", name: "آینه" })).toEqual(["a"]);
+    expect(ids({})).toEqual(["a", "b", "c"]);
+  });
+  it("sorts by name آ→ی and ی→آ", () => {
+    const names = ["لنت", "آینه", "بوق"].map((name) => ({ name }));
+    expect(sortGoodsByName(names, "asc").map((r) => r.name)).toEqual(["آینه", "بوق", "لنت"]);
+    expect(sortGoodsByName(names, "desc").map((r) => r.name)).toEqual(["لنت", "بوق", "آینه"]);
+  });
+  it("puts the warehouse name back at the end of a file good's name", () => {
+    expect(nameForSave("آینه داخل - پژو 405", "ایساکو", true)).toBe("آینه داخل - پژو 405 - ایساکو");
+    expect(nameForSave("آینه داخل - پژو 405 - ایساکو", "ایساکو", true)).toBe("آینه داخل - پژو 405 - ایساکو");
+    expect(nameForSave("آینه دستی", "ایساکو", false)).toBe("آینه دستی");
+  });
+  it("checks a typed code or name like the product form", () => {
+    const id = "00000000-0000-4000-8000-000000000000";
+    expect(productCellSchema.parse({ id, field: "code", value: "۰۲۷۰-۲۰۲۴" })).toMatchObject({ value: "02702024" });
+    expect(productCellSchema.safeParse({ id, field: "code", value: "کد" }).success).toBe(false);
+    expect(productCellSchema.safeParse({ id, field: "name", value: "آ" }).success).toBe(false);
+    expect(productCellSchema.parse({ id, field: "name", value: " لنت ترمز " })).toMatchObject({ value: "لنت ترمز" });
   });
 });

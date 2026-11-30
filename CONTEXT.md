@@ -11,6 +11,7 @@ One word, one meaning. Use these words in code, issues and chat. Persian in brac
 | **Shop price** (قیمت فروش سایت) | Purchase price + warehouse profit, rounded down to 1,000 Toman. The only price a shopper sees. |
 | **Part group** (گروه قطعه) | Products that are the same part from different brands. Shown as «مدل‌های دیگر این قطعه». |
 | **Car** (خودرو) | A car model a product fits (e.g. Peugeot 405). A product fits zero or more cars. Cars sit in three levels: **maker** (کارخانه, e.g. ایران خودرو) › **car** (خودرو, e.g. دنا) › **type** (نوع, e.g. دنا پلاس توربو). Only makers ticked «نمایش در سایت» show in the shop filters. |
+| **Fits check** (مناسبه) | Whether the manager has checked which cars and types a product fits: «❌ ناقص» until he presses «تکمیل شد» in the product's car window, then «✅ تکمیل» for good (#30). |
 | **Country of origin** (کشور سازنده) | Where a product is made. Shown and filterable. |
 | **Active** (فعال) | A product the shop shows. Inactive products are hidden everywhere in the shop. |
 | **Unavailable** (ناموجود) | A product shown with the «ناموجود» label; it cannot go in the cart. |
