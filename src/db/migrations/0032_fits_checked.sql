@@ -1,0 +1,1 @@
+ALTER TABLE "catalog_products" ADD COLUMN "fits_checked_at" timestamp with time zone;

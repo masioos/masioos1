@@ -10,6 +10,8 @@ import {
   listItemSchema,
   parseStockSheetRows,
   productCellSchema,
+  productFitsSchema,
+  sameIds,
   productFlagsSchema,
   productFormSchema,
   type StockRowError,
@@ -31,6 +33,7 @@ import {
   removePhoto,
   saveListItem,
   saveProductCell,
+  saveProductFits,
   setProductFlag,
   updateProduct,
   type ImportReport,
@@ -75,7 +78,7 @@ export type ProductFormState = FormState & {
 
 function typedValues(formData: FormData): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  for (const [k, v] of formData) if (typeof v === "string" && k !== "carIds") out[k] = v;
+  for (const [k, v] of formData) if (typeof v === "string" && k !== "carIds" && k !== "loadedCarIds") out[k] = v;
   out.carIds = formData.getAll("carIds").filter((v): v is string => typeof v === "string");
   return out;
 }
@@ -114,7 +117,9 @@ export async function updateProductAction(
   if (!id.success) return { error: "کالا پیدا نشد" };
   const parsed = readProductForm(formData);
   if (!parsed.success) return productError(prev, formData, firstError(parsed.error));
-  const res = await updateProduct(id.data, parsed.data, staff.id);
+  // The car ticks as the form loaded them: unchanged → the links are left alone (#30).
+  const loaded = formData.getAll("loadedCarIds").filter((v): v is string => typeof v === "string");
+  const res = await updateProduct(id.data, parsed.data, staff.id, !sameIds(loaded, parsed.data.carIds));
   if (!res.ok) return productError(prev, formData, res.error);
   refreshAll();
   return { ok: true, attempt: (prev.attempt ?? 0) + 1 };
@@ -310,4 +315,17 @@ export async function saveProductCellAction(formData: FormData): Promise<CellSta
   if (!res.ok) return { error: res.error };
   refreshAll();
   return { ok: true, value: res.value };
+}
+
+// ── «مناسبه» (#30) ─────────────────────────────────────────────────────────────────────
+
+/** «تکمیل شد» in a product's «مناسبه» window: its cars become the ticked ones. Manager only. */
+export async function saveProductFitsAction(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
+  await requireManager();
+  const parsed = productFitsSchema.safeParse({ id: formData.get("id"), carIds: formData.getAll("carIds") });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const res = await saveProductFits(parsed.data.id, parsed.data.carIds);
+  if (!res.ok) return { error: res.error };
+  refreshAll();
+  return { ok: true };
 }

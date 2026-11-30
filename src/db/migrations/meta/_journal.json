@@ -225,6 +225,13 @@
       "when": 1795960637532,
       "tag": "0031_iran_khodro_order",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796044730667,
+      "tag": "0032_fits_checked",
+      "breakpoints": true
     }
   ]
 }

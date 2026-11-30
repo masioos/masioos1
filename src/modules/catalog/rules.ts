@@ -831,6 +831,10 @@ export type GoodsRow = {
   isUnavailable: boolean;
   /** From a warehouse's file: its name ends with the warehouse name (#3). */
   fromFile: boolean;
+  /** «مناسبه» (#30): the manager pressed «تکمیل شد» for its cars. */
+  fitsDone: boolean;
+  /** The cars and types it fits. */
+  carIds: string[];
 };
 
 export type GoodsFilters = {
@@ -841,9 +845,11 @@ export type GoodsFilters = {
   warehouse: string;
   status: "" | "active" | "inactive";
   stock: "" | "available" | "unavailable";
+  /** «مناسبه»: "done" = ✅ تکمیل, "todo" = ❌ ناقص. */
+  fits: "" | "done" | "todo";
 };
 
-export const NO_GOODS_FILTERS: GoodsFilters = { code: "", name: "", brand: "", warehouse: "", status: "", stock: "" };
+export const NO_GOODS_FILTERS: GoodsFilters = { code: "", name: "", brand: "", warehouse: "", status: "", stock: "", fits: "" };
 
 /** The goods that pass every filter at once. Code and name match by words, like the search. */
 export function filterGoods(rows: readonly GoodsRow[], f: GoodsFilters): GoodsRow[] {
@@ -862,6 +868,7 @@ export function filterGoods(rows: readonly GoodsRow[], f: GoodsFilters): GoodsRo
     if (f.warehouse && r.warehouseId !== f.warehouse) return false;
     if (f.status && r.isActive !== (f.status === "active")) return false;
     if (f.stock && r.isUnavailable !== (f.stock === "unavailable")) return false;
+    if (f.fits && r.fitsDone !== (f.fits === "done")) return false;
     return true;
   });
 }
@@ -881,4 +888,48 @@ export const productCellSchema = z.discriminatedUnion("field", [
 /** A file good keeps its warehouse name at the end of its name, even if it was typed away. */
 export function nameForSave(name: string, warehouseName: string, fromFile: boolean): string {
   return fromFile ? withBrand(name, warehouseName) : name;
+}
+
+// ── «مناسبه» (#30) ─────────────────────────────────────────────────────────────────────
+
+/** The cars and types one product fits, sent from the «مناسبه» window (manager only). */
+export const productFitsSchema = z.object({
+  id: z.uuid("کالا پیدا نشد"),
+  carIds: z
+    .array(z.uuid("خودروی انتخاب‌شده پیدا نشد"))
+    .default([])
+    .transform((ids) => [...new Set(ids)]),
+});
+
+/** Ticks are on cars and types only: a maker or an id the tree does not have is refused. */
+export function fitsIdsOk(nodes: readonly CarNode[], ids: readonly string[]): boolean {
+  const kinds = new Map(nodes.map((n) => [n.id, n.kind]));
+  return ids.every((id) => {
+    const kind = kinds.get(id);
+    return kind === "car" || kind === "type";
+  });
+}
+
+/**
+ * How the shop names one fitting car or type: a car by its name; a type by its name when that
+ * already says the car («پژو 405 GLX»), otherwise «car › type» («دانگ فنگ H30 › H30 کراس»).
+ */
+export function shopCarLabel(nodes: readonly CarNode[], id: string): string {
+  const n = nodes.find((x) => x.id === id);
+  if (!n) return "";
+  if (n.kind !== "type") return n.name;
+  const car = nodes.find((x) => x.id === n.parentId);
+  return car && !n.name.includes(car.name) ? `${car.name} › ${n.name}` : n.name;
+}
+
+/** A file's car links, without those of products the manager marked «✅ تکمیل» (his ticks win). */
+export function linksToAdd<T extends { productId: string }>(links: readonly T[], checked: ReadonlySet<string>): T[] {
+  return links.filter((l) => !checked.has(l.productId));
+}
+
+/** The same ids, in any order (the product form's cars were not changed). */
+export function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  const x = new Set(a);
+  const y = new Set(b);
+  return x.size === y.size && [...x].every((id) => y.has(id));
 }

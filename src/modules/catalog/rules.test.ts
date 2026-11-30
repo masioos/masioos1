@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildSearchText,
   filterGoods,
+  fitsIdsOk,
+  linksToAdd,
+  sameIds,
+  shopCarLabel,
+  productFitsSchema,
   nameForSave,
   NO_GOODS_FILTERS,
   productCellSchema,
@@ -686,12 +691,14 @@ describe("goods table (#29)", () => {
     isActive: true,
     isUnavailable: false,
     fromFile: true,
+    fitsDone: false,
+    carIds: [],
     ...o,
   });
   const rows = [
     row({ id: "a" }),
     row({ id: "b", code: "RF.P405.001", name: "لنت ترمز - پژو 405 - رفیع نیا", brandName: "رفیع نیا", warehouseId: "w2", isUnavailable: true }),
-    row({ id: "c", code: "X1", name: "يك آينه دستی", brandName: null, fromFile: false, isActive: false }),
+    row({ id: "c", code: "X1", name: "يك آينه دستی", brandName: null, fromFile: false, isActive: false, fitsDone: true }),
   ];
   const ids = (f: Partial<typeof NO_GOODS_FILTERS>) => filterGoods(rows, { ...NO_GOODS_FILTERS, ...f }).map((r) => r.id);
 
@@ -726,5 +733,84 @@ describe("goods table (#29)", () => {
     expect(productCellSchema.safeParse({ id, field: "code", value: "کد" }).success).toBe(false);
     expect(productCellSchema.safeParse({ id, field: "name", value: "آ" }).success).toBe(false);
     expect(productCellSchema.parse({ id, field: "name", value: " لنت ترمز " })).toMatchObject({ value: "لنت ترمز" });
+  });
+});
+
+describe("«مناسبه» (#30)", () => {
+  const rows = [
+    { id: "a", fitsDone: false },
+    { id: "b", fitsDone: true },
+  ].map((o) => ({
+    code: "C",
+    name: "لنت",
+    brandName: null,
+    warehouseId: "w",
+    warehouseName: "w",
+    purchasePriceToman: null,
+    shopPriceToman: null,
+    isActive: true,
+    isUnavailable: false,
+    fromFile: false,
+    carIds: [],
+    ...o,
+  }));
+  const ids = (f: Partial<typeof NO_GOODS_FILTERS>) => filterGoods(rows, { ...NO_GOODS_FILTERS, ...f }).map((r) => r.id);
+  it("filters ❌ ناقص and ✅ تکمیل, also with another filter", () => {
+    expect(ids({ fits: "todo" })).toEqual(["a"]);
+    expect(ids({ fits: "done" })).toEqual(["b"]);
+    expect(ids({ fits: "done", name: "لنت" })).toEqual(["b"]);
+    expect(ids({ fits: "done", name: "آینه" })).toEqual([]);
+  });
+  const node = (id: string, kind: "maker" | "car" | "type") => ({ id, name: id, kind, parentId: null, isVisible: false, position: 0, shortCode: null });
+  const nodes = [node("m", "maker"), node("c", "car"), node("t", "type")];
+  it("takes ticks on cars and types only", () => {
+    expect(fitsIdsOk(nodes, ["c", "t"])).toBe(true);
+    expect(fitsIdsOk(nodes, [])).toBe(true);
+    expect(fitsIdsOk(nodes, ["m"])).toBe(false);
+    expect(fitsIdsOk(nodes, ["c", "nope"])).toBe(false);
+  });
+  it("drops repeated ids and refuses ids that are not ids", () => {
+    const id = "00000000-0000-4000-8000-000000000000";
+    const car = "00000000-0000-4000-8000-000000000001";
+    expect(productFitsSchema.parse({ id, carIds: [car, car] }).carIds).toEqual([car]);
+    expect(productFitsSchema.safeParse({ id, carIds: ["x"] }).success).toBe(false);
+  });
+});
+
+describe("«مناسبه» in the shop and in imports (#30)", () => {
+  const n = (id: string, name: string, kind: "maker" | "car" | "type", parentId: string | null) => ({
+    id,
+    name,
+    kind,
+    parentId,
+    isVisible: false,
+    position: 0,
+    shortCode: null,
+  });
+  const nodes = [
+    n("m", "دانگ فنگ", "maker", null),
+    n("h", "دانگ فنگ H30", "car", "m"),
+    n("hx", "H30 کراس", "type", "h"),
+    n("p", "پژو 405", "car", null),
+    n("pg", "پژو 405 GLX", "type", "p"),
+  ];
+  it("names a type with its car when its own name does not say it", () => {
+    expect(shopCarLabel(nodes, "hx")).toBe("دانگ فنگ H30 › H30 کراس");
+    expect(shopCarLabel(nodes, "pg")).toBe("پژو 405 GLX");
+    expect(shopCarLabel(nodes, "h")).toBe("دانگ فنگ H30");
+    expect(shopCarLabel(nodes, "nope")).toBe("");
+  });
+  it("a file never adds its car to a product marked ✅ تکمیل", () => {
+    const links = [
+      { productId: "a", carId: "c" },
+      { productId: "b", carId: "c" },
+    ];
+    expect(linksToAdd(links, new Set(["b"]))).toEqual([{ productId: "a", carId: "c" }]);
+    expect(linksToAdd(links, new Set())).toEqual(links);
+  });
+  it("tells whether the product form's cars changed", () => {
+    expect(sameIds(["a", "b"], ["b", "a"])).toBe(true);
+    expect(sameIds(["a"], ["a", "b"])).toBe(false);
+    expect(sameIds([], [])).toBe(true);
   });
 });

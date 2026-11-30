@@ -8,6 +8,7 @@ import {
   priceHistory,
   listProductFormOptions,
   listAllProductsAdmin,
+  listCarNodes,
 } from "../service";
 import { FlagButton } from "./flag-button";
 import { GoodsTable } from "./goods-table";
@@ -26,8 +27,9 @@ export async function ProductAdminTable() {
   // Sellers: read-only cells; purchase price only when the manager allowed it.
   const showPurchase = canSee(viewer, "purchasePrice");
   // The rows go to the browser: no purchase price in them for a seller who may not see it.
-  const rows = (await listAllProductsAdmin()).map((r) => (showPurchase ? r : { ...r, purchasePriceToman: null }));
-  return <GoodsTable rows={rows} manager={viewer.role === "manager"} showPurchase={showPurchase} />;
+  const [all, carNodes] = await Promise.all([listAllProductsAdmin(), listCarNodes()]);
+  const rows = all.map((r) => (showPurchase ? r : { ...r, purchasePriceToman: null }));
+  return <GoodsTable rows={rows} carNodes={carNodes} manager={viewer.role === "manager"} showPurchase={showPurchase} />;
 }
 
 export async function NewProduct() {

@@ -142,6 +142,10 @@ export function ProductForm({
 
       <fieldset className="grid gap-2 rounded-lg border p-3">
         <legend className="px-1 text-sm font-medium">خودروهای سازگار</legend>
+        {/* The ticks this page opened with: unchanged → saving leaves the car links alone (#30). */}
+        {(product?.carIds ?? []).map((id) => (
+          <input key={id} type="hidden" name="loadedCarIds" value={id} />
+        ))}
         {options.cars.length === 0 ? (
           <p className="text-muted-foreground text-sm">اول در «فهرست‌ها» خودرو اضافه کنید.</p>
         ) : (
