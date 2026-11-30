@@ -18,6 +18,8 @@ import {
   PHOTO_CONTENT_TYPES,
   planIsacoPrices,
   planStockImport,
+  nameForSave,
+  type GoodsRow,
   parentFits,
   carLabel,
   carMatchIds,
@@ -57,7 +59,6 @@ import {
 // Server-side use cases of the catalog module. Only this module touches the catalog_* tables.
 // Shop reads never return the purchase price, the profit or the warehouse.
 
-export const PAGE_SIZE = 24;
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -282,54 +283,6 @@ export async function getProductForEdit(id: string) {
     listPhotos(id),
   ]);
   return { product, carIds: cars.map((c) => c.carId), photos };
-}
-
-export type AdminProductRow = {
-  id: string;
-  code: string;
-  name: string;
-  warehouseName: string;
-  brandName: string | null;
-  purchasePriceToman: number | null;
-  shopPriceToman: number | null;
-  isActive: boolean;
-  isUnavailable: boolean;
-};
-
-export async function listProductsAdmin(opts: { q?: string; warehouseId?: string; page: number }) {
-  const where: SQL[] = [];
-  for (const w of searchWords(opts.q ?? "")) where.push(ilike(catalogProducts.searchText, likeContains(w)));
-  if (opts.warehouseId) where.push(eq(catalogProducts.warehouseId, opts.warehouseId));
-  const cond = where.length ? and(...where) : undefined;
-
-  const [rows, [{ total }], warehouses] = await Promise.all([
-    db
-      .select({
-        id: catalogProducts.id,
-        code: catalogProducts.code,
-        name: catalogProducts.name,
-        warehouseId: catalogProducts.warehouseId,
-        brandName: catalogBrands.name,
-        purchasePriceToman: catalogProducts.purchasePriceToman,
-        isActive: catalogProducts.isActive,
-        isUnavailable: catalogProducts.isUnavailable,
-      })
-      .from(catalogProducts)
-      .leftJoin(catalogBrands, eq(catalogBrands.id, catalogProducts.brandId))
-      .where(cond)
-      .orderBy(desc(catalogProducts.updatedAt), asc(catalogProducts.code))
-      .limit(PAGE_SIZE)
-      .offset((opts.page - 1) * PAGE_SIZE),
-    db.select({ total: count() }).from(catalogProducts).where(cond),
-    listWarehouses(),
-  ]);
-  const byId = new Map(warehouses.map((w) => [w.id, w]));
-  const items: AdminProductRow[] = rows.map(({ warehouseId, ...r }) => ({
-    ...r,
-    warehouseName: byId.get(warehouseId)?.name ?? "",
-    shopPriceToman: shopPriceToman(r.purchasePriceToman, byId.get(warehouseId)?.profitBp ?? 0),
-  }));
-  return { items, total };
 }
 
 // ── Photos ─────────────────────────────────────────────────────────────────────────────
@@ -1308,4 +1261,79 @@ async function makersNamed(q: Pick<typeof db, "select">, names: string[]) {
     .select({ id: catalogCars.id, name: catalogCars.name })
     .from(catalogCars)
     .where(and(eq(catalogCars.kind, "maker"), inArray(catalogCars.name, names)));
+}
+
+// ── Goods table (#29) ──────────────────────────────────────────────────────────────────
+
+/** Every product for «کالاها», by name. The table filters and sorts them in the browser. */
+export async function listAllProductsAdmin(): Promise<GoodsRow[]> {
+  const [rows, warehouses] = await Promise.all([
+    db
+      .select({
+        id: catalogProducts.id,
+        code: catalogProducts.code,
+        name: catalogProducts.name,
+        warehouseId: catalogProducts.warehouseId,
+        brandName: catalogBrands.name,
+        purchasePriceToman: catalogProducts.purchasePriceToman,
+        isActive: catalogProducts.isActive,
+        isUnavailable: catalogProducts.isUnavailable,
+        fromSheet: catalogProducts.fromSheet,
+        listKey: catalogProducts.listKey,
+      })
+      .from(catalogProducts)
+      .leftJoin(catalogBrands, eq(catalogBrands.id, catalogProducts.brandId))
+      .orderBy(asc(catalogProducts.name)),
+    listWarehouses(),
+  ]);
+  const byId = new Map(warehouses.map((w) => [w.id, w]));
+  return rows.map(({ fromSheet, listKey, ...r }) => ({
+    ...r,
+    warehouseName: byId.get(r.warehouseId)?.name ?? "",
+    shopPriceToman: shopPriceToman(r.purchasePriceToman, byId.get(r.warehouseId)?.profitBp ?? 0),
+    fromFile: fromSheet || listKey !== null,
+  }));
+}
+
+/** One name or technical code typed in the goods table. Returns the value as saved. */
+export async function saveProductCell(input: { id: string; field: "name" | "code"; value: string }): Promise<
+  { ok: true; value: string } | { ok: false; error: string }
+> {
+  const warehouses = await listWarehouses();
+  try {
+    return await db.transaction(async (tx) => {
+      // Read and write in one step, so a change to the other field meanwhile is not overwritten.
+      const [p] = await tx
+        .select({
+          code: catalogProducts.code,
+          name: catalogProducts.name,
+          warehouseId: catalogProducts.warehouseId,
+          fromSheet: catalogProducts.fromSheet,
+          listKey: catalogProducts.listKey,
+          brandId: catalogProducts.brandId,
+        })
+        .from(catalogProducts)
+        .where(eq(catalogProducts.id, input.id))
+        .for("update");
+      if (!p) return { ok: false as const, error: "کالا پیدا نشد" };
+      const [brand] = p.brandId
+        ? await tx.select({ name: catalogBrands.name }).from(catalogBrands).where(eq(catalogBrands.id, p.brandId))
+        : [];
+      const warehouseName = warehouses.find((w) => w.id === p.warehouseId)?.name ?? "";
+      const name = input.field === "name" ? nameForSave(input.value, warehouseName, p.fromSheet || p.listKey !== null) : p.name;
+      const code = input.field === "code" ? input.value : p.code;
+      await tx
+        .update(catalogProducts)
+        .set({
+          ...(input.field === "name" ? { name } : { code }),
+          searchText: buildSearchText(name, code, brand?.name ?? null),
+          updatedAt: new Date(),
+        })
+        .where(eq(catalogProducts.id, input.id));
+      return { ok: true as const, value: input.field === "name" ? name : code };
+    });
+  } catch (e) {
+    if (uniqueViolation(e) !== null) return { ok: false, error: DUPLICATE_CODE };
+    throw e;
+  }
 }

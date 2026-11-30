@@ -815,3 +815,70 @@ export function carsToCreate(
     .filter((n) => !known.has(n))
     .map((name) => ({ name, parentId: makers.find((m) => m.name === name)?.id ?? null }));
 }
+
+// ── Goods table (#29): every product on one page, filtered and sorted in the browser ─────────
+
+export type GoodsRow = {
+  id: string;
+  code: string;
+  name: string;
+  brandName: string | null;
+  warehouseId: string;
+  warehouseName: string;
+  purchasePriceToman: number | null;
+  shopPriceToman: number | null;
+  isActive: boolean;
+  isUnavailable: boolean;
+  /** From a warehouse's file: its name ends with the warehouse name (#3). */
+  fromFile: boolean;
+};
+
+export type GoodsFilters = {
+  code: string;
+  name: string;
+  /** Brand name; "-" = goods with no brand. */
+  brand: string;
+  warehouse: string;
+  status: "" | "active" | "inactive";
+  stock: "" | "available" | "unavailable";
+};
+
+export const NO_GOODS_FILTERS: GoodsFilters = { code: "", name: "", brand: "", warehouse: "", status: "", stock: "" };
+
+/** The goods that pass every filter at once. Code and name match by words, like the search. */
+export function filterGoods(rows: readonly GoodsRow[], f: GoodsFilters): GoodsRow[] {
+  const codeWords = searchWords(f.code);
+  const nameWords = searchWords(f.name);
+  return rows.filter((r) => {
+    if (codeWords.length) {
+      const code = normalizeSearch(r.code);
+      if (!codeWords.every((w) => code.includes(w))) return false;
+    }
+    if (nameWords.length) {
+      const name = normalizeSearch(r.name);
+      if (!nameWords.every((w) => name.includes(w))) return false;
+    }
+    if (f.brand && (r.brandName ?? "-") !== f.brand) return false;
+    if (f.warehouse && r.warehouseId !== f.warehouse) return false;
+    if (f.status && r.isActive !== (f.status === "active")) return false;
+    if (f.stock && r.isUnavailable !== (f.stock === "unavailable")) return false;
+    return true;
+  });
+}
+
+/** Alphabetical by name (Persian order), آ→ی or ی→آ. */
+export function sortGoodsByName<T extends { name: string }>(rows: readonly T[], dir: "asc" | "desc"): T[] {
+  const sorted = [...rows].sort((a, b) => a.name.localeCompare(b.name, "fa"));
+  return dir === "asc" ? sorted : sorted.reverse();
+}
+
+/** One name or technical code typed in the goods table (manager only). Same rules as the form. */
+export const productCellSchema = z.discriminatedUnion("field", [
+  z.object({ id: z.uuid(), field: z.literal("name"), value: productFormSchema.shape.name }),
+  z.object({ id: z.uuid(), field: z.literal("code"), value: productFormSchema.shape.code }),
+]);
+
+/** A file good keeps its warehouse name at the end of its name, even if it was typed away. */
+export function nameForSave(name: string, warehouseName: string, fromFile: boolean): string {
+  return fromFile ? withBrand(name, warehouseName) : name;
+}
