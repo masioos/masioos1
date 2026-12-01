@@ -69,20 +69,27 @@ export function CategoryWorkspace({
     setPicked(next);
   };
 
-  const run = (action: (fd: FormData) => Promise<CategoryBulkState>, extra?: [string, string]) => {
+  const run = (action: (fd: FormData) => Promise<CategoryBulkState>, extra?: [string, string], only?: string) => {
     const fd = new FormData();
-    for (const id of ticked) fd.append("ids", id);
+    // `only`: one row's «ویرایش دسته» (#36); otherwise the ticked goods.
+    for (const id of only ? [only] : ticked) fd.append("ids", id);
     if (extra) fd.set(extra[0], extra[1]);
     setResult({});
-    start(async () => {
-      try {
-        const res = await action(fd);
+    // Resolves with the answer, so one row's editor can stay open on an error.
+    return new Promise<CategoryBulkState>((resolve) =>
+      start(async () => {
+        let res: CategoryBulkState;
+        try {
+          res = await action(fd);
+        } catch {
+          res = { error: "ذخیره نشد؛ دوباره امتحان کنید" };
+        }
         setResult(res);
-        if (res.ok) setPicked(new Set());
-      } catch {
-        setResult({ error: "ذخیره نشد؛ دوباره امتحان کنید" });
-      }
-    });
+        // One row's save leaves the other ticks alone.
+        if (res.ok && !only) setPicked(new Set());
+        resolve(res);
+      }),
+    );
   };
 
   return (
@@ -179,6 +186,7 @@ export function CategoryWorkspace({
                 <th className="p-2">برند</th>
                 <th className="p-2">انبار</th>
                 <th className="p-2 whitespace-nowrap">{queue === "guess" ? "دسته‌ی پیشنهادی" : "دسته"}</th>
+                {queue === "confirmed" && <th className="p-2 whitespace-nowrap">ویرایش دسته</th>}
               </tr>
               <tr className="text-right">
                 <th />
@@ -219,12 +227,13 @@ export function CategoryWorkspace({
                     ))}
                   </select>
                 </th>
+                {queue === "confirmed" && <th />}
               </tr>
             </thead>
             <tbody>
               {shown.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="text-muted-foreground p-4 text-center">
+                  <td colSpan={queue === "confirmed" ? 7 : 6} className="text-muted-foreground p-4 text-center">
                     کالایی در این فهرست نیست.
                   </td>
                 </tr>
@@ -263,12 +272,92 @@ export function CategoryWorkspace({
                       "—"
                     )}
                   </td>
+                  {queue === "confirmed" && (
+                    <td className="p-2">
+                      <RowCategoryEdit
+                        current={r.categoryId}
+                        options={options}
+                        pending={pending}
+                        save={(categoryId) => run(moveToCategoryAction, ["categoryId", categoryId], r.id)}
+                      />
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </section>
+    </div>
+  );
+}
+
+/** «ویرایش دسته» at the end of a row in «تأییدشده» (#36): pick a category and save, for this one good. */
+function RowCategoryEdit({
+  current,
+  options,
+  pending,
+  save,
+}: {
+  current: string | null;
+  options: { id: string; label: string }[];
+  pending: boolean;
+  save: (categoryId: string) => Promise<CategoryBulkState>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(current ?? "");
+  const [error, setError] = useState("");
+  if (!open) {
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="mt-0.5 whitespace-nowrap"
+        onClick={() => {
+          // Each opening starts from the good's category now.
+          setValue(current ?? "");
+          setError("");
+          setOpen(true);
+        }}
+      >
+        ✎ ویرایش دسته
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <select
+        aria-label="دسته‌ی تازه"
+        className={`${selectClass} max-w-64 bg-white`}
+        value={value}
+        disabled={pending}
+        onChange={(e) => setValue(e.currentTarget.value)}
+      >
+        <option value="">— دسته را انتخاب کنید —</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <Button
+        type="button"
+        size="sm"
+        disabled={pending || !value || value === current}
+        onClick={async () => {
+          setError("");
+          const res = await save(value);
+          if (res.ok) setOpen(false);
+          else setError(res.error ?? "ذخیره نشد؛ دوباره امتحان کنید");
+        }}
+      >
+        ذخیره
+      </Button>
+      <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => setOpen(false)}>
+        انصراف
+      </Button>
+      {error && <span className="text-destructive basis-full text-xs">{error}</span>}
     </div>
   );
 }

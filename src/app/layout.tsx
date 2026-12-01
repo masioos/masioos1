@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import "@fontsource-variable/vazirmatn";
+import { BackToTop } from "@/components/back-to-top";
 import { SiteHeaderLinks } from "@/modules/requests";
 import "./globals.css";
 
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </Suspense>
         </header>
         {children}
+        <BackToTop />
       </body>
     </html>
   );
