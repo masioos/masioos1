@@ -27,7 +27,18 @@ const price = (n: number | null) => (n === null ? "—" : formatToman(n));
  * A name or code the manager types; saves by itself. A name saves 800 ms after typing stops or on
  * leaving the cell; a code only on leaving it (a half-typed code must not be saved).
  */
-function EditCell({ id, field, value }: { id: string; field: "name" | "code"; value: string }) {
+export function EditCell({
+  id,
+  field,
+  value,
+  width,
+}: {
+  id: string;
+  field: "name" | "code";
+  value: string;
+  /** Width classes in place of the default. */
+  width?: string;
+}) {
   const [text, setText] = useState(value);
   const [saved, setSaved] = useState(value);
   const [msg, setMsg] = useState<{ ok?: boolean; error?: string }>({});
@@ -76,14 +87,14 @@ function EditCell({ id, field, value }: { id: string; field: "name" | "code"; va
   };
 
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className={`flex flex-col gap-0.5 ${width ? "min-w-0 flex-1" : ""}`}>
       <Input
         ref={input}
         value={text}
         dir={field === "code" ? "ltr" : undefined}
         aria-label={field === "code" ? "کد فنی" : "نام"}
         aria-invalid={!!msg.error}
-        className={`h-8 ${field === "code" ? "w-36 font-mono" : "w-80 lg:w-[28rem]"}`}
+        className={`h-8 ${field === "code" ? "font-mono" : ""} ${width ?? (field === "code" ? "w-36" : "w-80 lg:w-[28rem]")}`}
         onFocus={() => setFocused(true)}
         onChange={(e) => {
           const next = e.currentTarget.value;

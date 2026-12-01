@@ -143,6 +143,8 @@ export function ProductForm({
       <fieldset className="grid gap-2 rounded-lg border p-3">
         <legend className="px-1 text-sm font-medium">خودروهای سازگار</legend>
         {/* The ticks this page opened with: unchanged → saving leaves the car links alone (#30). */}
+        {/* The category this page opened with (#27): unchanged → saving keeps the product's category now. */}
+        {product && <input type="hidden" name="loadedCategoryId" value={product.categoryId ?? ""} />}
         {(product?.carIds ?? []).map((id) => (
           <input key={id} type="hidden" name="loadedCarIds" value={id} />
         ))}

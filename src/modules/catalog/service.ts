@@ -24,6 +24,13 @@ import {
   carLabel,
   carMatchIds,
   carsToCreate,
+  categoryAfterForm,
+  categoryCounts,
+  guessCategory,
+  type CategoryCount,
+  type CategoryQueue,
+  type CategoryRow,
+  type CategoryWord,
   fitsIdsOk,
   linksToAdd,
   shopCarLabel,
@@ -49,6 +56,7 @@ import {
   catalogBrands,
   catalogCars,
   catalogCategories,
+  catalogCategoryWords,
   catalogCountries,
   catalogIsacoRuns,
   catalogIsacoWaiting,
@@ -204,7 +212,7 @@ export async function createProduct(input: ProductInput, staffId: string): Promi
     const id = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(catalogProducts)
-        .values(productValues(input, brand))
+        .values({ ...productValues(input, brand), categoryState: input.categoryId ? "confirmed" : null })
         .returning({ id: catalogProducts.id });
       await recordPriceChanges(tx, [{ productId: row.id, oldToman: null, newToman: input.purchasePriceToman }], "hand", staffId);
       if (input.carIds.length > 0) {
@@ -241,19 +249,26 @@ export async function updateProduct(
   staffId: string,
   /** false: the form's car ticks were left as loaded — keep the links (the «مناسبه» window may have changed them). */
   carsChanged = true,
+  /** The category the form opened with (#27); the product's own when not given. */
+  loadedCategoryId?: string | null,
 ): Promise<Result> {
   const brand = await brandName(input.brandId);
   try {
     const found = await db.transaction(async (tx) => {
       const [before] = await tx
-        .select({ price: catalogProducts.purchasePriceToman })
+        .select({ price: catalogProducts.purchasePriceToman, categoryId: catalogProducts.categoryId })
         .from(catalogProducts)
         .where(eq(catalogProducts.id, id))
         .for("update");
       if (!before) return false;
+      // «دسته‌بندی» (#27): a category changed in the form is the manager's own; left as the page
+      // opened with, the product keeps its category and state now (a move or guess made meanwhile).
+      const category = categoryAfterForm(loadedCategoryId === undefined ? before.categoryId : loadedCategoryId, input.categoryId) ?? {
+        categoryId: before.categoryId,
+      };
       const updated = await tx
         .update(catalogProducts)
-        .set({ ...productValues(input, brand), updatedAt: new Date() })
+        .set({ ...productValues(input, brand), ...category, updatedAt: new Date() })
         .where(eq(catalogProducts.id, id))
         .returning({ id: catalogProducts.id });
       if (updated.length === 0) return false;
@@ -784,6 +799,8 @@ export async function importStockSheet(
     for (let i = 0; i < toLink.length; i += 1000) {
       await tx.insert(catalogProductCars).values(toLink.slice(i, i + 1000)).onConflictDoNothing();
     }
+    // «دسته‌بندی» (#27): the new goods get the site's category guess.
+    await guessPendingCategories(tx);
 
     return {
       ok: true as const,
@@ -1386,4 +1403,123 @@ export async function saveProductFits(id: string, carIds: string[]): Promise<Res
     return true;
   });
   return found ? { ok: true } : { ok: false, error: "کالا پیدا نشد" };
+}
+
+// ── «دسته‌بندی» (#27) ───────────────────────────────────────────────────────────────────
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Guesses the category of every product not guessed yet (category_state null): new goods from a
+ * file, goods made by hand with no category, and — on the first visit to «دسته‌بندی» — all the old
+ * ones. Never touches a product the manager confirmed. Returns how many were guessed.
+ */
+export async function guessPendingCategories(tx?: Tx): Promise<number> {
+  const run = async (t: Tx) => {
+    const pending = await t
+      .select({ id: catalogProducts.id, name: catalogProducts.name })
+      .from(catalogProducts)
+      .where(isNull(catalogProducts.categoryState))
+      .for("update", { skipLocked: true });
+    if (pending.length === 0) return 0;
+    const words: CategoryWord[] = await t
+      .select({ word: catalogCategoryWords.word, categoryId: catalogCategoryWords.categoryId })
+      .from(catalogCategoryWords);
+    const byCategory = new Map<string | null, string[]>();
+    for (const p of pending) {
+      const c = guessCategory(p.name, words);
+      byCategory.set(c, [...(byCategory.get(c) ?? []), p.id]);
+    }
+    for (const [categoryId, ids] of byCategory) {
+      for (let i = 0; i < ids.length; i += 1000) {
+        await t
+          .update(catalogProducts)
+          .set(categoryId ? { categoryId, categoryState: "guess" } : { categoryState: "none" })
+          .where(and(inArray(catalogProducts.id, ids.slice(i, i + 1000)), isNull(catalogProducts.categoryState)));
+      }
+    }
+    return pending.length;
+  };
+  return tx ? run(tx) : db.transaction(run);
+}
+
+export type CategoryTreeNode = { id: string; name: string; parentId: string | null; count: CategoryCount };
+
+/** Every category with its counts, by name. */
+export async function categoryTree(): Promise<CategoryTreeNode[]> {
+  const [cats, rows] = await Promise.all([
+    db
+      .select({ id: catalogCategories.id, name: catalogCategories.name, parentId: catalogCategories.parentId })
+      .from(catalogCategories)
+      .orderBy(asc(catalogCategories.name)),
+    db
+      .select({ categoryId: catalogProducts.categoryId, state: catalogProducts.categoryState, n: count() })
+      .from(catalogProducts)
+      .where(isNotNull(catalogProducts.categoryId))
+      .groupBy(catalogProducts.categoryId, catalogProducts.categoryState),
+  ]);
+  const counts = categoryCounts(
+    cats,
+    rows.flatMap((r) => (r.categoryId ? [{ categoryId: r.categoryId, state: r.state, n: r.n }] : [])),
+  );
+  return cats.map((c) => ({ ...c, count: counts.get(c.id) ?? { confirmed: 0, guess: 0 } }));
+}
+
+/** One work list of «دسته‌بندی» (every good in it; the page filters in the browser), and the size of each list. */
+export async function listCategoryQueue(
+  queue: CategoryQueue,
+): Promise<{ rows: CategoryRow[]; counts: Record<CategoryQueue, number> }> {
+  // Not guessed yet (null) shows with «بدون حدس»; the page guesses before it lists, so it is rare.
+  const stateIs =
+    queue === "none"
+      ? or(eq(catalogProducts.categoryState, "none"), isNull(catalogProducts.categoryState))!
+      : eq(catalogProducts.categoryState, queue);
+  const [rows, countRows, warehouses] = await Promise.all([
+    db
+      .select({
+        id: catalogProducts.id,
+        code: catalogProducts.code,
+        name: catalogProducts.name,
+        brandName: catalogBrands.name,
+        warehouseId: catalogProducts.warehouseId,
+        categoryId: catalogProducts.categoryId,
+      })
+      .from(catalogProducts)
+      .leftJoin(catalogBrands, eq(catalogBrands.id, catalogProducts.brandId))
+      .where(stateIs)
+      .orderBy(asc(catalogProducts.name)),
+    db.select({ state: catalogProducts.categoryState, n: count() }).from(catalogProducts).groupBy(catalogProducts.categoryState),
+    listWarehouses(),
+  ]);
+  const counts: Record<CategoryQueue, number> = { guess: 0, none: 0, confirmed: 0 };
+  for (const r of countRows) counts[r.state === "guess" || r.state === "confirmed" ? r.state : "none"] += r.n;
+  const names = new Map(warehouses.map((w) => [w.id, w.name]));
+  return { rows: rows.map((r) => ({ ...r, warehouseName: names.get(r.warehouseId) ?? "" })), counts };
+}
+
+/** «تأیید»: the site's guess becomes the manager's. Goods not waiting for it are left alone. */
+export async function confirmCategories(ids: string[]): Promise<number> {
+  const done = await db
+    .update(catalogProducts)
+    .set({ categoryState: "confirmed", updatedAt: new Date() })
+    .where(
+      and(inArray(catalogProducts.id, ids), eq(catalogProducts.categoryState, "guess"), isNotNull(catalogProducts.categoryId)),
+    )
+    .returning({ id: catalogProducts.id });
+  return done.length;
+}
+
+/** «انتقال به…»: the chosen category, confirmed. */
+export async function moveToCategory(ids: string[], categoryId: string): Promise<Result<{ moved: number }>> {
+  try {
+    const done = await db
+      .update(catalogProducts)
+      .set({ categoryId, categoryState: "confirmed", updatedAt: new Date() })
+      .where(inArray(catalogProducts.id, ids))
+      .returning({ id: catalogProducts.id });
+    return { ok: true, moved: done.length };
+  } catch (e) {
+    if (missingReference(e)) return { ok: false, error: "این دسته پیدا نشد. صفحه را دوباره باز کنید." };
+    throw e;
+  }
 }

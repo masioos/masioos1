@@ -104,3 +104,19 @@ Price lists per warehouse (#3), ISACO robot (#22), Torob (#7). No delete of prod
 - `catalog_products.fits_checked_at`: null = «❌ ناقص»; set the first time the manager presses «تکمیل شد» in the window (`ui/fits-window.tsx`, `saveProductFitsAction`). The ticked cars and types replace the product's `catalog_product_cars`.
 - Ticks only on cars and types (`fitsIdsOk`); makers just open and close.
 - Imports never add a file's car to a product that is «✅ تکمیل»: the manager's ticks win.
+
+## «دسته‌بندی» (#27)
+
+- Page `/admin/catalog/categories` (`ui/categories-page.tsx`, `ui/category-queue.tsx`), manager only;
+  menu link after «کالاها» in `staff/ui/pages.tsx`. Categories are edited here, no longer in «فهرست‌ها».
+- `catalog_products.category_state`: null = not guessed yet, `none` = no word matched («بدون حدس»),
+  `guess` = `category_id` is the site's guess («منتظر تأیید»), `confirmed` = the manager's («تأییدشده»).
+  A guess sits in `category_id` itself, so the shop's «دسته» filter shows it with no extra code.
+- Guess words: table `catalog_category_words` (word → sub-category), loaded from
+  `data/categories.json` by `scripts/categories-seed-sql.mjs` (migrations 0033, 0034).
+  `guessCategory` in `rules.ts`: the word found earliest in the name wins, then the longest.
+- `guessPendingCategories` guesses every product with a null state. It runs at the end of each
+  stock-sheet / price-list import and each time «دسته‌بندی» opens (all old goods on the first visit).
+  It never touches `confirmed`.
+- Product form: a category changed there becomes `confirmed` (emptied → `none`); left as loaded,
+  the state stays. Editing words, «دوباره حدس بزن» and learning are #33.

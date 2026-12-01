@@ -1,0 +1,245 @@
+"use client";
+
+import { useMemo, useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { groupFa } from "@/lib/money";
+import { confirmCategoriesAction, moveToCategoryAction, type CategoryBulkState } from "../actions";
+import {
+  filterCategoryRows,
+  NO_CATEGORY_ROW_FILTERS,
+  sortGoodsByName,
+  type CategoryQueue,
+  type CategoryRow,
+  type CategoryRowFilters,
+} from "../rules";
+import { CategoryTree, type TreeNode } from "./category-tree";
+import { EditCell } from "./goods-table";
+import { selectClass } from "./options";
+
+// «دسته‌بندی» (#27): the tree beside one work list. The list filters and sorts in the browser like
+// «کالاها»; tick goods, then «تأیید» (the site's guess becomes confirmed) or «انتقال به…».
+
+export function CategoryWorkspace({ queue, rows, nodes }: { queue: CategoryQueue; rows: CategoryRow[]; nodes: TreeNode[] }) {
+  const [f, setF] = useState<CategoryRowFilters>(NO_CATEGORY_ROW_FILTERS);
+  const [dir, setDir] = useState<"asc" | "desc">("asc");
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [target, setTarget] = useState("");
+  const [result, setResult] = useState<CategoryBulkState>({});
+  const [pending, start] = useTransition();
+  const set = (k: keyof CategoryRowFilters) => (e: { currentTarget: { value: string } }) => setF({ ...f, [k]: e.currentTarget.value });
+
+  const parentOf = useMemo(() => new Map(nodes.map((n) => [n.id, n.parentId])), [nodes]);
+  const options = useMemo(() => {
+    const mains = nodes.filter((n) => !n.parentId);
+    return mains.flatMap((m) => [
+      { id: m.id, label: m.name, main: true },
+      ...nodes.filter((n) => n.parentId === m.id).map((s) => ({ id: s.id, label: `${m.name} › ${s.name}`, main: false })),
+    ]);
+  }, [nodes]);
+  const label = useMemo(() => new Map(options.map((o) => [o.id, o.label])), [options]);
+  const brands = useMemo(() => [...new Set(rows.map((r) => r.brandName ?? "-"))].sort((a, b) => a.localeCompare(b, "fa")), [rows]);
+  const warehouses = useMemo(
+    () => [...new Map(rows.map((r) => [r.warehouseId, r.warehouseName]))].sort((a, b) => a[1].localeCompare(b[1], "fa")),
+    [rows],
+  );
+  const shown = useMemo(() => sortGoodsByName(filterCategoryRows(rows, f, parentOf), dir), [rows, f, parentOf, dir]);
+  const filtered = Object.values(f).some(Boolean);
+
+  // Only goods still shown count (after a filter or a save some may have left the list).
+  const visible = new Set(shown.map((r) => r.id));
+  const ticked = [...picked].filter((id) => visible.has(id));
+  const all = shown.length > 0 && ticked.length === shown.length;
+  const toggle = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+
+  const run = (action: (fd: FormData) => Promise<CategoryBulkState>, extra?: [string, string]) => {
+    const fd = new FormData();
+    for (const id of ticked) fd.append("ids", id);
+    if (extra) fd.set(extra[0], extra[1]);
+    setResult({});
+    start(async () => {
+      try {
+        const res = await action(fd);
+        setResult(res);
+        if (res.ok) setPicked(new Set());
+      } catch {
+        setResult({ error: "ذخیره نشد؛ دوباره امتحان کنید" });
+      }
+    });
+  };
+
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[21rem_1fr]">
+      <CategoryTree nodes={nodes} selected={f.category} onSelect={(id) => setF({ ...f, category: id })} total={rows.length} />
+
+      <section className="flex min-w-0 flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-white p-2 shadow-sm">
+          <span className="rounded-md bg-blue-50 px-2 py-1 text-sm">{groupFa(ticked.length)} انتخاب‌شده</span>
+          {queue === "guess" && (
+            <Button type="button" size="sm" disabled={pending || ticked.length === 0} onClick={() => run(confirmCategoriesAction)}>
+              ✔ تأیید دسته‌ی پیشنهادی
+            </Button>
+          )}
+          <span className="text-muted-foreground text-sm">یا</span>
+          <select
+            aria-label="دسته‌ی مقصد"
+            className={selectClass}
+            value={target}
+            disabled={pending}
+            onChange={(e) => setTarget(e.currentTarget.value)}
+          >
+            <option value="">— دسته را انتخاب کنید —</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending || ticked.length === 0 || !target}
+            onClick={() => run(moveToCategoryAction, ["categoryId", target])}
+          >
+            انتقال به این دسته
+          </Button>
+          {pending && <span className="text-muted-foreground text-sm">در حال ذخیره…</span>}
+          {result.error && <span className="text-destructive text-sm">{result.error}</span>}
+          {result.ok && !pending && <span className="text-sm text-green-700">✓ {result.message}</span>}
+        </div>
+
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-muted-foreground">
+            {filtered ? `${groupFa(shown.length)} از ${groupFa(rows.length)} کالا` : `${groupFa(rows.length)} کالا`}
+          </span>
+          {filtered && (
+            <button type="button" className="text-primary underline" onClick={() => setF(NO_CATEGORY_ROW_FILTERS)}>
+              پاک کردن فیلترها
+            </button>
+          )}
+        </div>
+
+        {/* dir=ltr outside, rtl inside: the scrollbar sits on the right. */}
+        <div dir="ltr" className="max-h-[72vh] overflow-auto rounded-lg border">
+          <table dir="rtl" className="w-full bg-[#fbf7f2] text-sm">
+            <thead className="sticky top-0 z-10 bg-blue-100">
+              <tr className="text-right">
+                <th className="w-10 p-2 text-center">
+                  <input
+                    type="checkbox"
+                    className="size-4"
+                    aria-label="انتخاب همه"
+                    title="انتخاب همه‌ی کالاهای نشان‌داده‌شده"
+                    checked={all}
+                    disabled={pending || shown.length === 0}
+                    onChange={() => setPicked(all ? new Set() : new Set(shown.map((r) => r.id)))}
+                  />
+                </th>
+                <th className="p-2">کد فنی</th>
+                <th className="p-2">
+                  <button type="button" className="font-bold" title="مرتب‌سازی الفبایی" onClick={() => setDir(dir === "asc" ? "desc" : "asc")}>
+                    نام {dir === "asc" ? "(آ → ی) ▼" : "(ی → آ) ▲"}
+                  </button>
+                </th>
+                <th className="p-2">برند</th>
+                <th className="p-2">انبار</th>
+                <th className="p-2 whitespace-nowrap">{queue === "guess" ? "دسته‌ی پیشنهادی" : "دسته"}</th>
+              </tr>
+              <tr className="text-right">
+                <th />
+                <th className="p-1">
+                  <Input value={f.code} onChange={set("code")} dir="ltr" placeholder="کد" aria-label="فیلتر کد فنی" className="h-8 w-36 bg-white" />
+                </th>
+                <th className="p-1">
+                  <Input value={f.name} onChange={set("name")} placeholder="نام، مثلاً «لنت»" aria-label="فیلتر نام" className="h-8 bg-white" />
+                </th>
+                <th className="p-1">
+                  <select value={f.brand} onChange={set("brand")} aria-label="فیلتر برند" className={`${selectClass} min-w-24 bg-white`}>
+                    <option value="">همه</option>
+                    {brands.map((b) => (
+                      <option key={b} value={b}>
+                        {b === "-" ? "بدون برند" : b}
+                      </option>
+                    ))}
+                  </select>
+                </th>
+                <th className="p-1">
+                  <select value={f.warehouse} onChange={set("warehouse")} aria-label="فیلتر انبار" className={`${selectClass} min-w-24 bg-white`}>
+                    <option value="">همه</option>
+                    {warehouses.map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </th>
+                <th className="p-1">
+                  <select value={f.category} onChange={set("category")} aria-label="فیلتر دسته" className={`${selectClass} min-w-32 max-w-56 bg-white`}>
+                    <option value="">همه</option>
+                    <option value="-">بدون دسته</option>
+                    {options.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="text-muted-foreground p-4 text-center">
+                    کالایی در این فهرست نیست.
+                  </td>
+                </tr>
+              )}
+              {shown.map((r) => (
+                <tr key={r.id} className={`border-t border-[#ece3d6] align-top ${picked.has(r.id) ? "bg-blue-50" : ""}`}>
+                  <td className="p-2 text-center">
+                    <input
+                      type="checkbox"
+                      className="mt-2 size-4"
+                      aria-label={`انتخاب ${r.name}`}
+                      checked={picked.has(r.id)}
+                      disabled={pending}
+                      onChange={() => toggle(r.id)}
+                    />
+                  </td>
+                  <td className="p-2">
+                    <EditCell id={r.id} field="code" value={r.code} />
+                  </td>
+                  <td className="p-2">
+                    <div className="flex w-full items-start gap-2">
+                      <EditCell id={r.id} field="name" value={r.name} width="w-full min-w-64" />
+                      <a className="text-primary mt-1.5 text-xs underline" href={`/admin/catalog/${r.id}`}>
+                        ویرایش
+                      </a>
+                    </div>
+                  </td>
+                  <td className="p-2 pt-3.5">{r.brandName ?? "—"}</td>
+                  <td className="p-2 pt-3.5">{r.warehouseName}</td>
+                  <td className="p-2 pt-3.5 whitespace-nowrap">
+                    {r.categoryId ? (
+                      <span className={queue === "guess" ? "rounded bg-amber-100 px-1.5 py-0.5 text-amber-900" : ""}>
+                        {label.get(r.categoryId) ?? ""}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
