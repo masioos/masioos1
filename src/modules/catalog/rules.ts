@@ -936,6 +936,14 @@ export function sameIds(a: readonly string[], b: readonly string[]): boolean {
 
 // ── «دسته‌بندی» (#27) ───────────────────────────────────────────────────────────────────
 
+/**
+ * How a guess word and a name are read (#33): normalized like the search, punctuation as a space.
+ * «لنت-ترمز» and «لنت ترمز» are the same word.
+ */
+export function wordKey(text: string): string {
+  return normalizeSearch(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 /** A guess word: a product whose name has it is guessed into the (sub-)category. */
 export type CategoryWord = { word: string; categoryId: string };
 
@@ -946,10 +954,10 @@ export type CategoryWord = { word: string; categoryId: string };
  * found in «پلنت») and may run into the rest of it («فیلتر» in «فیلترهوا»). No word → null.
  */
 export function guessCategory(name: string, words: readonly CategoryWord[]): string | null {
-  const text = ` ${normalizeSearch(name).replace(/[^\p{L}\p{N}]+/gu, " ")}`;
+  const text = ` ${wordKey(name)} `;
   let best: { at: number; len: number; categoryId: string } | null = null;
   for (const w of words) {
-    const word = normalizeSearch(w.word);
+    const word = wordKey(w.word);
     if (!word) continue;
     const at = text.indexOf(` ${word}`);
     if (at < 0) continue;
@@ -1059,4 +1067,83 @@ export function filterCategoryRows(
     if (f.category && r.categoryId !== f.category && (!r.categoryId || parentOf.get(r.categoryId) !== f.category)) return false;
     return true;
   });
+}
+
+// ── Guess words, re-guess and learning (#33) ───────────────────────────────────────────
+
+/** A guess word as stored, with its row id. */
+export type StoredWord = CategoryWord & { id: string };
+
+/** A word typed in a category's ✎ card (or ticked after a move). */
+export const categoryWordSchema = z.object({
+  categoryId: z.uuid("دسته پیدا نشد"),
+  word: z
+    .string()
+    .trim()
+    .min(1, "کلمه را بنویسید")
+    .max(60, "کلمه حداکثر ۶۰ حرف باشد")
+    // Stored as guessing reads it: punctuation as one space («لنت - ترمز» → «لنت ترمز»).
+    .transform((w) => w.replace(/[^\p{L}\p{N}]+/gu, " ").trim())
+    .refine((w) => /\p{L}/u.test(w), "کلمه باید حرف داشته باشد، نه فقط عدد یا علامت"),
+  move: z.literal("1").optional(),
+});
+
+/** The stored word that is the same as `word` (same after normalizing), or null. */
+export function wordOwner<T extends { word: string }>(words: readonly T[], word: string): T | null {
+  const key = wordKey(word);
+  return words.find((w) => wordKey(w.word) === key) ?? null;
+}
+
+/** The letters-only words of a name, normalized («(لنت) ترمز - 405» → ["لنت", "ترمز"]). */
+function nameWords(name: string): string[] {
+  return wordKey(name)
+    .split(" ")
+    .filter((w) => /\p{L}/u.test(w));
+}
+
+export type WordSuggestion = { word: string; ownerId: string | null };
+
+/**
+ * Learning (#33): words to offer after goods are moved to `targetId` — from each name its first word
+ * and its first two words. Words already in the target are left out; a word of another category
+ * carries that category (`ownerId`), so the page can say it will move.
+ */
+export function suggestWords(
+  names: readonly string[],
+  words: readonly CategoryWord[],
+  targetId: string,
+  max = 8,
+): WordSuggestion[] {
+  const out: WordSuggestion[] = [];
+  const seen = new Set<string>();
+  for (const name of names) {
+    const ws = nameWords(name);
+    for (const word of [ws[0], ws.length > 1 ? `${ws[0]} ${ws[1]}` : undefined]) {
+      if (!word || seen.has(word)) continue;
+      seen.add(word);
+      const owner = wordOwner(words, word);
+      if (owner?.categoryId === targetId) continue;
+      out.push({ word, ownerId: owner?.categoryId ?? null });
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * «دوباره حدس بزن» (#33): the goods whose guess changes with the current words. Only goods in
+ * «منتظر تأیید» or «بدون حدس»; confirmed ones are never listed.
+ */
+export function reguessChanges(
+  products: readonly { id: string; name: string; categoryId: string | null; state: string | null }[],
+  words: readonly CategoryWord[],
+): { id: string; categoryId: string | null }[] {
+  const out: { id: string; categoryId: string | null }[] = [];
+  for (const p of products) {
+    if (p.state !== "guess" && p.state !== "none") continue;
+    const next = guessCategory(p.name, words);
+    const now = p.state === "guess" ? p.categoryId : null;
+    if (next !== now) out.push({ id: p.id, categoryId: next });
+  }
+  return out;
 }

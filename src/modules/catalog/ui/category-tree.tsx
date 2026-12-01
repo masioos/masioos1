@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { groupFa } from "@/lib/money";
 import { saveListItemAction } from "../actions";
-import type { CategoryCount } from "../rules";
+import type { CategoryCount, StoredWord } from "../rules";
+import { WordsEditor } from "./category-words";
 import { selectClass } from "./options";
 
 // «دسته‌بندی» (#27): the category tree. A click on a category shows only its goods; ✎ renames a
@@ -40,12 +41,15 @@ function EditCard({
   editing,
   mains,
   hasSubs,
+  words,
   close,
 }: {
   editing: NonNullable<Editing>;
   mains: TreeNode[];
   /** A main category with sub-categories stays a main one (two levels). */
   hasSubs: boolean;
+  /** This category's guess words (#33). */
+  words: StoredWord[];
   close: () => void;
 }) {
   const node = editing.mode === "edit" ? editing.node : null;
@@ -109,6 +113,7 @@ function EditCard({
         </label>
       )}
       {error && <p className="text-destructive">{error}</p>}
+      {node && <WordsEditor categoryId={node.id} words={words} />}
       <div className="flex gap-2">
         <Button type="button" size="sm" disabled={pending || !name.trim()} onClick={save}>
           {pending ? "در حال ذخیره…" : node ? "ذخیره" : "افزودن"}
@@ -126,8 +131,11 @@ export function CategoryTree({
   selected,
   onSelect,
   total,
+  words,
 }: {
   nodes: TreeNode[];
+  /** Every guess word (#33). */
+  words: StoredWord[];
   /** The chosen category id, "-" for goods with no category, "" for all. */
   selected: string;
   onSelect: (id: string) => void;
@@ -160,6 +168,7 @@ export function CategoryTree({
       editing={editing}
       mains={mains}
       hasSubs={editing.mode === "edit" && subsOf(editing.node.id).length > 0}
+      words={editing.mode === "edit" ? words.filter((w) => w.categoryId === editing.node.id) : []}
       close={() => setEditing(null)}
     />
   );
