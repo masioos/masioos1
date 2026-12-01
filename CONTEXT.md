@@ -12,6 +12,7 @@ One word, one meaning. Use these words in code, issues and chat. Persian in brac
 | **Part group** (گروه قطعه) | Products that are the same part from different brands. Shown as «مدل‌های دیگر این قطعه». |
 | **Car** (خودرو) | A car model a product fits (e.g. Peugeot 405). A product fits zero or more cars. Cars sit in three levels: **maker** (کارخانه, e.g. ایران خودرو) › **car** (خودرو, e.g. دنا) › **type** (نوع, e.g. دنا پلاس توربو). Only makers ticked «نمایش در سایت» show in the shop filters. |
 | **Fits check** (مناسبه) | Whether the manager has checked which cars and types a product fits: «❌ ناقص» until he presses «تکمیل شد» in the product's car window, then «✅ تکمیل» for good (#30). |
+| **Category guess** (دسته‌ی پیشنهادی) | A category the site picks from words in a product's name (built-in word list), for today's goods and every file import. Stays «منتظر تأیید» until the manager confirms or moves it in «دسته‌بندی»; a confirmed category is never changed by a guess. Shop filters count guesses too (#27). |
 | **Country of origin** (کشور سازنده) | Where a product is made. Shown and filterable. |
 | **Active** (فعال) | A product the shop shows. Inactive products are hidden everywhere in the shop. |
 | **Unavailable** (ناموجود) | A product shown with the «ناموجود» label; it cannot go in the cart. |

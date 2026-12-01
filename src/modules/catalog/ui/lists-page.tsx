@@ -2,13 +2,13 @@ import { listCarNodes, listItems } from "../service";
 import { CarTreeEditor } from "./car-tree";
 import { ListManager } from "./list-manager";
 
-// Admin: the lists staff define once (cars, brands, countries, categories, part groups).
+// Admin: the lists staff define once (cars, brands, countries, part groups). Categories are edited
+// in «دسته‌بندی» (#27).
 export async function CatalogLists() {
-  const [cars, brands, countries, categories, partGroups] = await Promise.all([
+  const [cars, brands, countries, partGroups] = await Promise.all([
     listCarNodes(),
     listItems("brands"),
     listItems("countries"),
-    listItems("categories"),
     listItems("partGroups"),
   ]);
   return (
@@ -16,7 +16,6 @@ export async function CatalogLists() {
       <CarTreeEditor nodes={cars} />
       <ListManager kind="brands" title="برندها" items={brands} />
       <ListManager kind="countries" title="کشورهای سازنده" items={countries} />
-      <ListManager kind="categories" title="دسته‌ها" items={categories} />
       <ListManager kind="partGroups" title="گروه‌های قطعه (مدل‌های دیگر)" items={partGroups} />
     </div>
   );

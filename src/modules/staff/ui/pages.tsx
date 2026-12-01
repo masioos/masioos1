@@ -21,6 +21,7 @@ export async function StaffLoginPage({ searchParams }: { searchParams: SearchPar
 
 const MANAGER_LINKS = [
   { href: "/admin/catalog", label: "کالاها" },
+  { href: "/admin/catalog/categories", label: "دسته‌بندی" },
   { href: "/admin/catalog/new", label: "کالای جدید" },
   { href: "/admin/catalog/lists", label: "فهرست‌ها" },
   { href: "/admin/warehouses", label: "انبارها" },

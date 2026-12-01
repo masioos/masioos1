@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSearchText,
+  categoryBulkSchema,
+  categoryCounts,
+  categoryMoveSchema,
+  categoryAfterForm,
+  categoryQueueParam,
+  filterCategoryRows,
+  NO_CATEGORY_ROW_FILTERS,
+  guessCategory,
   filterGoods,
   fitsIdsOk,
   linksToAdd,
@@ -812,5 +820,118 @@ describe("«مناسبه» in the shop and in imports (#30)", () => {
     expect(sameIds(["a", "b"], ["b", "a"])).toBe(true);
     expect(sameIds(["a"], ["a", "b"])).toBe(false);
     expect(sameIds([], [])).toBe(true);
+  });
+});
+
+describe("guessCategory (#27)", () => {
+  const words = [
+    { word: "ترمز", categoryId: "brake" },
+    { word: "لنت", categoryId: "pads" },
+    { word: "بلبرینگ", categoryId: "bearing" },
+    { word: "بلبرینگ کلاچ", categoryId: "clutch" },
+    { word: "فیلتر", categoryId: "filter" },
+    { word: "سنسور", categoryId: "sensor" },
+    { word: "میل لنگ", categoryId: "crank" },
+    { word: "کیسه", categoryId: "bag" },
+  ];
+  it("guesses from a word in the name", () => {
+    expect(guessCategory("لنت ترمز جلو - پژو 405", words)).toBe("pads");
+  });
+  it("the word earliest in the name wins", () => {
+    expect(guessCategory("سنسور دور میل لنگ", words)).toBe("sensor");
+  });
+  it("at the same place the longest word wins", () => {
+    expect(guessCategory("بلبرینگ کلاچ پراید", words)).toBe("clutch");
+    expect(guessCategory("بلبرینگ چرخ جلو", words)).toBe("bearing");
+  });
+  it("Arabic letters and half-spaces are read like Persian ones", () => {
+    expect(guessCategory("كيسه هوا", words)).toBe("bag");
+    expect(guessCategory("مجموعه‌لنت عقب", words)).toBe("pads");
+  });
+  it("a word runs into the rest of a name word, but never starts inside one", () => {
+    expect(guessCategory("فیلترهوا سمند", words)).toBe("filter");
+    expect(guessCategory("پلنت برق", words)).toBeNull();
+    expect(guessCategory("(لنت) عقب", words)).toBe("pads");
+  });
+  it("no word → no guess", () => {
+    expect(guessCategory("آینه بغل", words)).toBeNull();
+    expect(guessCategory("", words)).toBeNull();
+  });
+});
+
+describe("category queues and bulk actions (#27)", () => {
+  const a = "11111111-1111-4111-8111-111111111111";
+  const b = "22222222-2222-4222-8222-222222222222";
+  it("a queue from the address bar", () => {
+    expect(categoryQueueParam("none")).toBe("none");
+    expect(categoryQueueParam("confirmed")).toBe("confirmed");
+    expect(categoryQueueParam("x")).toBe("guess");
+    expect(categoryQueueParam(undefined)).toBe("guess");
+  });
+  it("ticked goods: duplicates dropped, none or bad ids refused", () => {
+    expect(categoryBulkSchema.parse({ ids: [a, a, b] }).ids).toEqual([a, b]);
+    expect(categoryBulkSchema.safeParse({ ids: [] }).success).toBe(false);
+    expect(categoryBulkSchema.safeParse({ ids: ["x"] }).success).toBe(false);
+  });
+  it("moving needs a category", () => {
+    expect(categoryMoveSchema.safeParse({ ids: [a] }).success).toBe(false);
+    expect(categoryMoveSchema.parse({ ids: [a], categoryId: b }).categoryId).toBe(b);
+  });
+});
+
+describe("categoryCounts (#27)", () => {
+  it("counts confirmed and guessed apart, and a main category also counts its subs", () => {
+    const cats = [
+      { id: "m", parentId: null },
+      { id: "s1", parentId: "m" },
+      { id: "s2", parentId: "m" },
+      { id: "o", parentId: null },
+    ];
+    const c = categoryCounts(cats, [
+      { categoryId: "s1", state: "confirmed", n: 2 },
+      { categoryId: "s1", state: "guess", n: 5 },
+      { categoryId: "s2", state: "guess", n: 1 },
+      { categoryId: "m", state: "confirmed", n: 1 },
+      { categoryId: "o", state: "none", n: 9 },
+    ]);
+    expect(c.get("s1")).toEqual({ confirmed: 2, guess: 5 });
+    expect(c.get("s2")).toEqual({ confirmed: 0, guess: 1 });
+    expect(c.get("m")).toEqual({ confirmed: 3, guess: 6 });
+    expect(c.get("o")).toEqual({ confirmed: 0, guess: 0 });
+  });
+});
+
+describe("filterCategoryRows (#27)", () => {
+  const row = (id: string, name: string, categoryId: string | null, brandName: string | null = "ایساکو") => ({
+    id, code: "C" + id, name, brandName, warehouseId: "w1", warehouseName: "ایساکو", categoryId,
+  });
+  const rows = [row("1", "لنت ترمز جلو", "pads"), row("2", "لنت عقب", "pads", null), row("3", "دیسک چرخ", "disc"), row("4", "آینه", null)];
+  const parentOf = new Map([["pads", "brake"], ["disc", "brake"], ["brake", null]]);
+  const ids = (f: Partial<typeof NO_CATEGORY_ROW_FILTERS>) =>
+    filterCategoryRows(rows, { ...NO_CATEGORY_ROW_FILTERS, ...f }, parentOf).map((r) => r.id);
+  it("no filter → all", () => expect(ids({})).toEqual(["1", "2", "3", "4"]));
+  it("name by words, code, brand", () => {
+    expect(ids({ name: "لنت جلو" })).toEqual(["1"]);
+    expect(ids({ code: "c3" })).toEqual(["3"]);
+    expect(ids({ brand: "-" })).toEqual(["2"]);
+  });
+  it("a main category also matches its subs; - is no category", () => {
+    expect(ids({ category: "brake" })).toEqual(["1", "2", "3"]);
+    expect(ids({ category: "disc" })).toEqual(["3"]);
+    expect(ids({ category: "-" })).toEqual(["4"]);
+  });
+});
+
+describe("categoryAfterForm (#27)", () => {
+  it("left as the page opened with → the product keeps what it has now", () => {
+    expect(categoryAfterForm("a", "a")).toBeNull();
+    expect(categoryAfterForm(null, null)).toBeNull();
+  });
+  it("chosen in the form → the manager's own, confirmed", () => {
+    expect(categoryAfterForm("a", "b")).toEqual({ categoryId: "b", categoryState: "confirmed" });
+    expect(categoryAfterForm(null, "b")).toEqual({ categoryId: "b", categoryState: "confirmed" });
+  });
+  it("emptied in the form → no category, «بدون حدس»", () => {
+    expect(categoryAfterForm("a", null)).toEqual({ categoryId: null, categoryState: "none" });
   });
 });

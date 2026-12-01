@@ -6,6 +6,8 @@ import { readSheet } from "read-excel-file/node";
 import { z } from "zod";
 import {
   carNodeSchema,
+  categoryBulkSchema,
+  categoryMoveSchema,
   isValidCode,
   listItemSchema,
   parseStockSheetRows,
@@ -21,6 +23,8 @@ import {
   saveCarNode,
   setMakerVisible,
   approveIsacoWaiting,
+  confirmCategories,
+  moveToCategory,
   chooseIsacoWarehouse,
   createProduct,
   dropSheetFile,
@@ -119,7 +123,15 @@ export async function updateProductAction(
   if (!parsed.success) return productError(prev, formData, firstError(parsed.error));
   // The car ticks as the form loaded them: unchanged → the links are left alone (#30).
   const loaded = formData.getAll("loadedCarIds").filter((v): v is string => typeof v === "string");
-  const res = await updateProduct(id.data, parsed.data, staff.id, !sameIds(loaded, parsed.data.carIds));
+  // The category the form opened with (#27): unchanged → a move or guess made meanwhile stays.
+  const loadedCategory = z.uuid().safeParse(formData.get("loadedCategoryId"));
+  const res = await updateProduct(
+    id.data,
+    parsed.data,
+    staff.id,
+    !sameIds(loaded, parsed.data.carIds),
+    loadedCategory.success ? loadedCategory.data : null,
+  );
   if (!res.ok) return productError(prev, formData, res.error);
   refreshAll();
   return { ok: true, attempt: (prev.attempt ?? 0) + 1 };
@@ -328,4 +340,29 @@ export async function saveProductFitsAction(formData: FormData): Promise<{ ok?: 
   if (!res.ok) return { error: res.error };
   refreshAll();
   return { ok: true };
+}
+
+// ── «دسته‌بندی» (#27) ───────────────────────────────────────────────────────────────────
+
+export type CategoryBulkState = { ok?: boolean; error?: string; message?: string };
+
+/** «تأیید» on ticked goods of «منتظر تأیید». Manager only. */
+export async function confirmCategoriesAction(formData: FormData): Promise<CategoryBulkState> {
+  await requireManager();
+  const parsed = categoryBulkSchema.safeParse({ ids: formData.getAll("ids") });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const done = await confirmCategories(parsed.data.ids);
+  refreshAll();
+  return { ok: true, message: `${done.toLocaleString("fa-IR")} کالا تأیید شد` };
+}
+
+/** «انتقال به…»: ticked goods go to the chosen category, confirmed. Manager only. */
+export async function moveToCategoryAction(formData: FormData): Promise<CategoryBulkState> {
+  await requireManager();
+  const parsed = categoryMoveSchema.safeParse({ ids: formData.getAll("ids"), categoryId: formData.get("categoryId") || undefined });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const res = await moveToCategory(parsed.data.ids, parsed.data.categoryId);
+  if (!res.ok) return { error: res.error };
+  refreshAll();
+  return { ok: true, message: `${res.moved.toLocaleString("fa-IR")} کالا منتقل و تأیید شد` };
 }

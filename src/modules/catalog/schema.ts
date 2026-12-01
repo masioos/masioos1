@@ -68,6 +68,16 @@ export const catalogCategories = pgTable(
   (t) => [unique("catalog_categories_parent_name").on(t.parentId, t.name).nullsNotDistinct()],
 );
 
+/** Guess words (#27): a product whose name has `word` is guessed into `categoryId` (a sub-category). */
+export const catalogCategoryWords = pgTable("catalog_category_words", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  word: text("word").notNull().unique(),
+  categoryId: uuid("category_id")
+    .notNull()
+    .references(() => catalogCategories.id),
+  createdAt: createdAt(),
+});
+
 // Same part, different brands (e.g. four «دیسک چرخ پژو 405»): shown as «مدل‌های دیگر این قطعه».
 export const catalogPartGroups = pgTable("catalog_part_groups", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -87,6 +97,11 @@ export const catalogProducts = pgTable(
     name: text("name").notNull(),
     brandId: uuid("brand_id").references(() => catalogBrands.id),
     categoryId: uuid("category_id").references(() => catalogCategories.id),
+    /**
+     * «دسته‌بندی» (#27): null = not guessed yet; "none" = no word matched («بدون حدس»);
+     * "guess" = categoryId is the site's guess («منتظر تأیید»); "confirmed" = the manager's («تأییدشده»).
+     */
+    categoryState: text("category_state", { enum: ["guess", "none", "confirmed"] }),
     countryId: uuid("country_id").references(() => catalogCountries.id),
     partGroupId: uuid("part_group_id").references(() => catalogPartGroups.id),
     description: text("description").notNull().default(""),

@@ -933,3 +933,130 @@ export function sameIds(a: readonly string[], b: readonly string[]): boolean {
   const y = new Set(b);
   return x.size === y.size && [...x].every((id) => y.has(id));
 }
+
+// ── «دسته‌بندی» (#27) ───────────────────────────────────────────────────────────────────
+
+/** A guess word: a product whose name has it is guessed into the (sub-)category. */
+export type CategoryWord = { word: string; categoryId: string };
+
+/**
+ * The site's guess for a product's category, from its name. Persian part names start with what the
+ * part is («لنت ترمز جلو پژو»), so the word found earliest in the name wins; at the same place the
+ * longest («بلبرینگ کلاچ» over «بلبرینگ»). A word must start where a name word starts («لنت» is not
+ * found in «پلنت») and may run into the rest of it («فیلتر» in «فیلترهوا»). No word → null.
+ */
+export function guessCategory(name: string, words: readonly CategoryWord[]): string | null {
+  const text = ` ${normalizeSearch(name).replace(/[^\p{L}\p{N}]+/gu, " ")}`;
+  let best: { at: number; len: number; categoryId: string } | null = null;
+  for (const w of words) {
+    const word = normalizeSearch(w.word);
+    if (!word) continue;
+    const at = text.indexOf(` ${word}`);
+    if (at < 0) continue;
+    if (!best || at < best.at || (at === best.at && word.length > best.len)) {
+      best = { at, len: word.length, categoryId: w.categoryId };
+    }
+  }
+  return best?.categoryId ?? null;
+}
+
+/**
+ * What saving the product form does to the category (#27). The form's choice is compared with the
+ * category the page opened with: left as it was → null (keep what the product has now — a move in
+ * «دسته‌بندی» or a guess made meanwhile is not undone); changed → the manager's own, confirmed;
+ * emptied → «بدون حدس».
+ */
+export function categoryAfterForm(
+  loaded: string | null,
+  chosen: string | null,
+): { categoryId: string | null; categoryState: "confirmed" | "none" } | null {
+  if (loaded === chosen) return null;
+  return { categoryId: chosen, categoryState: chosen ? "confirmed" : "none" };
+}
+
+/** The three work lists of «دسته‌بندی». */
+export const CATEGORY_QUEUES = ["guess", "none", "confirmed"] as const;
+export type CategoryQueue = (typeof CATEGORY_QUEUES)[number];
+
+/** A queue from the address bar; anything else → «منتظر تأیید». */
+export function categoryQueueParam(value: string | undefined): CategoryQueue {
+  return (CATEGORY_QUEUES as readonly string[]).includes(value ?? "") ? (value as CategoryQueue) : "guess";
+}
+
+/** «تأیید» / «انتقال به…» on ticked goods. */
+export const categoryBulkSchema = z.object({
+  ids: z
+    .array(z.uuid("کالا پیدا نشد"))
+    .min(1, "هیچ کالایی انتخاب نشده است")
+    .max(2000, "حداکثر ۲۰۰۰ کالا با هم")
+    .transform((ids) => [...new Set(ids)]),
+});
+
+export const categoryMoveSchema = categoryBulkSchema.extend({
+  categoryId: z.uuid("دسته را انتخاب کنید"),
+});
+
+export type CategoryCount = { confirmed: number; guess: number };
+
+/**
+ * Counts per category for the tree: goods directly in it, and for a main category also those in its
+ * subs. `rows` = one row per (category, state) with how many goods.
+ */
+export function categoryCounts(
+  categories: readonly { id: string; parentId: string | null }[],
+  rows: readonly { categoryId: string; state: string | null; n: number }[],
+): Map<string, CategoryCount> {
+  const parent = new Map(categories.map((c) => [c.id, c.parentId]));
+  const out = new Map<string, CategoryCount>(categories.map((c) => [c.id, { confirmed: 0, guess: 0 }]));
+  for (const r of rows) {
+    const key = r.state === "confirmed" ? "confirmed" : r.state === "guess" ? "guess" : null;
+    if (!key) continue;
+    for (const id of [r.categoryId, parent.get(r.categoryId)]) {
+      const c = id ? out.get(id) : undefined;
+      if (c) c[key] += r.n;
+    }
+  }
+  return out;
+}
+
+/** A product in a «دسته‌بندی» work list. */
+export type CategoryRow = {
+  id: string;
+  code: string;
+  name: string;
+  brandName: string | null;
+  warehouseId: string;
+  warehouseName: string;
+  categoryId: string | null;
+};
+
+export type CategoryRowFilters = {
+  code: string;
+  name: string;
+  /** Brand name; "-" = goods with no brand. */
+  brand: string;
+  warehouse: string;
+  /** A category id (a main one also matches its subs); "-" = goods with no category. */
+  category: string;
+};
+
+export const NO_CATEGORY_ROW_FILTERS: CategoryRowFilters = { code: "", name: "", brand: "", warehouse: "", category: "" };
+
+/** The goods of a work list that pass every filter. Code and name match by words, like the search. */
+export function filterCategoryRows(
+  rows: readonly CategoryRow[],
+  f: CategoryRowFilters,
+  parentOf: ReadonlyMap<string, string | null>,
+): CategoryRow[] {
+  const codeWords = searchWords(f.code);
+  const nameWords = searchWords(f.name);
+  return rows.filter((r) => {
+    if (codeWords.length && !codeWords.every((w) => normalizeSearch(r.code).includes(w))) return false;
+    if (nameWords.length && !nameWords.every((w) => normalizeSearch(r.name).includes(w))) return false;
+    if (f.brand && (r.brandName ?? "-") !== f.brand) return false;
+    if (f.warehouse && r.warehouseId !== f.warehouse) return false;
+    if (f.category === "-") return r.categoryId === null;
+    if (f.category && r.categoryId !== f.category && (!r.categoryId || parentOf.get(r.categoryId) !== f.category)) return false;
+    return true;
+  });
+}
