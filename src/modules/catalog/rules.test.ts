@@ -5,6 +5,11 @@ import {
   categoryCounts,
   categoryMoveSchema,
   categoryAfterForm,
+  categoryWordSchema,
+  reguessChanges,
+  suggestWords,
+  wordKey,
+  wordOwner,
   categoryQueueParam,
   filterCategoryRows,
   NO_CATEGORY_ROW_FILTERS,
@@ -933,5 +938,85 @@ describe("categoryAfterForm (#27)", () => {
   });
   it("emptied in the form → no category, «بدون حدس»", () => {
     expect(categoryAfterForm("a", null)).toEqual({ categoryId: null, categoryState: "none" });
+  });
+});
+
+describe("categoryWordSchema (#33)", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  it("trims, and refuses empty, too long, only digits or a bad category", () => {
+    expect(categoryWordSchema.parse({ categoryId: id, word: "  لنت  " }).word).toBe("لنت");
+    expect(categoryWordSchema.safeParse({ categoryId: id, word: "  " }).success).toBe(false);
+    expect(categoryWordSchema.safeParse({ categoryId: id, word: "ا".repeat(61) }).success).toBe(false);
+    expect(categoryWordSchema.safeParse({ categoryId: id, word: "405 -" }).success).toBe(false);
+    expect(categoryWordSchema.safeParse({ categoryId: "x", word: "لنت" }).success).toBe(false);
+  });
+});
+
+describe("wordOwner (#33)", () => {
+  const words = [
+    { id: "1", word: "کیسه", categoryId: "bag" },
+    { id: "2", word: "فیلتر هوا", categoryId: "air" },
+  ];
+  it("finds the same word written another way", () => {
+    expect(wordOwner(words, "كيسه")?.id).toBe("1");
+    expect(wordOwner(words, "فیلتر‌هوا")?.id).toBe("2");
+  });
+  it("no match → null", () => expect(wordOwner(words, "لنت")).toBeNull());
+});
+
+describe("suggestWords (#33)", () => {
+  const words = [
+    { word: "سنسور", categoryId: "sensor" },
+    { word: "اگزوز", categoryId: "exhaust" },
+  ];
+  it("first word and first two words of each name, once; a word of another category says so", () => {
+    expect(suggestWords(["سنسور اکسیژن - پژو 405", "سنسور اکسیژن - سمند"], words, "exhaust")).toEqual([
+      { word: "سنسور", ownerId: "sensor" },
+      { word: "سنسور اکسیژن", ownerId: null },
+    ]);
+  });
+  it("words already in the target are left out; numbers and punctuation skipped", () => {
+    expect(suggestWords(["(اگزوز) 2 کامل"], words, "exhaust")).toEqual([{ word: "اگزوز کامل", ownerId: null }]);
+  });
+  it("at most `max`", () => {
+    const names = ["الف ب", "ج د", "ه و"];
+    expect(suggestWords(names, [], "t", 4)).toHaveLength(4);
+  });
+});
+
+describe("reguessChanges (#33)", () => {
+  const words = [
+    { word: "لنت", categoryId: "pads" },
+    { word: "سنسور", categoryId: "sensor" },
+  ];
+  it("only guess / none goods whose guess changes; confirmed never", () => {
+    const changes = reguessChanges(
+      [
+        { id: "a", name: "لنت جلو", categoryId: "brake", state: "guess" },
+        { id: "b", name: "سنسور دما", categoryId: null, state: "none" },
+        { id: "c", name: "آینه", categoryId: "body", state: "guess" },
+        { id: "d", name: "لنت عقب", categoryId: "pads", state: "guess" },
+        { id: "e", name: "لنت", categoryId: "other", state: "confirmed" },
+        { id: "f", name: "آینه", categoryId: null, state: "none" },
+      ],
+      words,
+    );
+    expect(changes).toEqual([
+      { id: "a", categoryId: "pads" },
+      { id: "b", categoryId: "sensor" },
+      { id: "c", categoryId: null },
+    ]);
+  });
+});
+
+describe("words with punctuation (#33)", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  it("are stored as guessing reads them, and are the same word as with a space", () => {
+    expect(categoryWordSchema.parse({ categoryId: id, word: "لنت - ترمز" }).word).toBe("لنت ترمز");
+    expect(wordKey("لنت-ترمز")).toBe(wordKey("لنت ترمز"));
+    expect(wordOwner([{ word: "لنت ترمز", categoryId: "pads" }], "لنت-ترمز")?.categoryId).toBe("pads");
+  });
+  it("a word typed with punctuation still guesses", () => {
+    expect(guessCategory("لنت ترمز جلو", [{ word: "لنت-ترمز", categoryId: "pads" }])).toBe("pads");
   });
 });

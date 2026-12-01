@@ -1,5 +1,5 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
@@ -25,6 +25,11 @@ import {
   carMatchIds,
   carsToCreate,
   categoryAfterForm,
+  reguessChanges,
+  suggestWords,
+  wordOwner,
+  type StoredWord,
+  type WordSuggestion,
   categoryCounts,
   guessCategory,
   type CategoryCount,
@@ -1510,16 +1515,166 @@ export async function confirmCategories(ids: string[]): Promise<number> {
 }
 
 /** «انتقال به…»: the chosen category, confirmed. */
-export async function moveToCategory(ids: string[], categoryId: string): Promise<Result<{ moved: number }>> {
+export async function moveToCategory(
+  ids: string[],
+  categoryId: string,
+): Promise<Result<{ moved: number; suggestions: WordSuggestion[] }>> {
   try {
     const done = await db
       .update(catalogProducts)
       .set({ categoryId, categoryState: "confirmed", updatedAt: new Date() })
       .where(inArray(catalogProducts.id, ids))
-      .returning({ id: catalogProducts.id });
-    return { ok: true, moved: done.length };
+      .returning({ id: catalogProducts.id, name: catalogProducts.name });
+    // Learning (#33): words from the moved goods' names, offered to the manager.
+    const words = await listCategoryWords();
+    return { ok: true, moved: done.length, suggestions: suggestWords(done.map((d) => d.name), words, categoryId) };
   } catch (e) {
     if (missingReference(e)) return { ok: false, error: "این دسته پیدا نشد. صفحه را دوباره باز کنید." };
     throw e;
   }
+}
+
+// ── Guess words, re-guess and learning (#33) ───────────────────────────────────────────
+
+/** Every guess word, by word. */
+export async function listCategoryWords(): Promise<StoredWord[]> {
+  return db
+    .select({ id: catalogCategoryWords.id, word: catalogCategoryWords.word, categoryId: catalogCategoryWords.categoryId })
+    .from(catalogCategoryWords)
+    .orderBy(asc(catalogCategoryWords.word));
+}
+
+/** «main › sub» for a category id, or its name for a main one. */
+async function categoryLabel(tx: Tx, id: string): Promise<string> {
+  const [c] = await tx
+    .select({ name: catalogCategories.name, parentId: catalogCategories.parentId })
+    .from(catalogCategories)
+    .where(eq(catalogCategories.id, id));
+  if (!c) return "";
+  if (!c.parentId) return c.name;
+  const [p] = await tx.select({ name: catalogCategories.name }).from(catalogCategories).where(eq(catalogCategories.id, c.parentId));
+  return p ? `${p.name} › ${c.name}` : c.name;
+}
+
+/** Words change one at a time: two saves never both add the same word (#33). */
+const WORDS_LOCK = 270033;
+
+/**
+ * Adds a guess word to a category. Already there → nothing to do. In another category → refused with
+ * that category's name (`conflict`), unless `move` — then it moves here.
+ */
+export async function addCategoryWord(input: {
+  categoryId: string;
+  word: string;
+  move?: "1";
+}): Promise<{ ok: true; moved: boolean } | { ok: false; error: string; conflict?: string }> {
+  try {
+    return await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${WORDS_LOCK})`);
+      const [cat] = await tx.select({ id: catalogCategories.id }).from(catalogCategories).where(eq(catalogCategories.id, input.categoryId));
+      if (!cat) return { ok: false as const, error: "این دسته پیدا نشد. صفحه را دوباره باز کنید." };
+      const words = await tx
+        .select({ id: catalogCategoryWords.id, word: catalogCategoryWords.word, categoryId: catalogCategoryWords.categoryId })
+        .from(catalogCategoryWords);
+      const owner = wordOwner(words, input.word);
+      if (owner?.categoryId === input.categoryId) return { ok: true as const, moved: false };
+      if (owner && !input.move) {
+        const where = await categoryLabel(tx, owner.categoryId);
+        return { ok: false as const, error: `«${owner.word}» الان مال «${where}» است.`, conflict: where };
+      }
+      if (owner) {
+        await tx.update(catalogCategoryWords).set({ categoryId: input.categoryId }).where(eq(catalogCategoryWords.id, owner.id));
+        return { ok: true as const, moved: true };
+      }
+      await tx.insert(catalogCategoryWords).values({ word: input.word, categoryId: input.categoryId });
+      return { ok: true as const, moved: false };
+    });
+  } catch (e) {
+    if (missingReference(e)) return { ok: false, error: "این دسته پیدا نشد. صفحه را دوباره باز کنید." };
+    if (uniqueViolation(e) !== null) return { ok: false, error: "این کلمه همین الان ثبت شد. صفحه را دوباره باز کنید." };
+    throw e;
+  }
+}
+
+export async function removeCategoryWord(id: string): Promise<void> {
+  await db.delete(catalogCategoryWords).where(eq(catalogCategoryWords.id, id));
+}
+
+async function reguessPlan(tx: Tx, lock: boolean) {
+  const q = tx
+    .select({
+      id: catalogProducts.id,
+      name: catalogProducts.name,
+      categoryId: catalogProducts.categoryId,
+      state: catalogProducts.categoryState,
+    })
+    .from(catalogProducts)
+    .where(inArray(catalogProducts.categoryState, ["guess", "none"]));
+  const [products, words] = await Promise.all([
+    lock ? q.for("update") : q,
+    tx.select({ word: catalogCategoryWords.word, categoryId: catalogCategoryWords.categoryId }).from(catalogCategoryWords),
+  ]);
+  return { changes: reguessChanges(products, words), products };
+}
+
+/** One good «دوباره حدس بزن» would change: its name, its category now and the new guess (null = none). */
+export type ReguessItem = { name: string; from: string | null; to: string | null };
+
+/**
+ * «دوباره حدس بزن», first step: how many goods would change category, and the first ones by name,
+ * with their category now and the new one. Changes nothing.
+ */
+/** A fingerprint of a re-guess: «بله» applies only the changes the manager was shown. */
+function reguessStamp(changes: readonly { id: string; categoryId: string | null }[]): string {
+  const text = changes
+    .map((c) => `${c.id}:${c.categoryId ?? "-"}`)
+    .sort()
+    .join(",");
+  return createHash("sha256").update(text).digest("hex");
+}
+
+export async function countReguess(max = 30): Promise<{ count: number; items: ReguessItem[]; stamp: string }> {
+  return db.transaction(async (tx) => {
+    const { changes, products } = await reguessPlan(tx, false);
+    const cats = await tx
+      .select({ id: catalogCategories.id, name: catalogCategories.name, parentId: catalogCategories.parentId })
+      .from(catalogCategories);
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const label = (id: string | null) => {
+      const c = id ? byId.get(id) : undefined;
+      if (!c) return null;
+      const p = c.parentId ? byId.get(c.parentId) : undefined;
+      return p ? `${p.name} › ${c.name}` : c.name;
+    };
+    const now = new Map(products.map((p) => [p.id, p]));
+    const items = changes
+      .map((c) => {
+        const p = now.get(c.id);
+        return { name: p?.name ?? "", from: p?.state === "guess" ? label(p.categoryId) : null, to: label(c.categoryId) };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, "fa"))
+      .slice(0, max);
+    return { count: changes.length, items, stamp: reguessStamp(changes) };
+  });
+}
+
+/** «دوباره حدس بزن» after «بله»: re-guesses waiting and unguessed goods. Confirmed ones never change. */
+export async function applyReguess(stamp: string): Promise<number | null> {
+  return db.transaction(async (tx) => {
+    const { changes } = await reguessPlan(tx, true);
+    // Words or goods changed since the table was shown: apply nothing.
+    if (reguessStamp(changes) !== stamp) return null;
+    const byCategory = new Map<string | null, string[]>();
+    for (const c of changes) byCategory.set(c.categoryId, [...(byCategory.get(c.categoryId) ?? []), c.id]);
+    const now = new Date();
+    for (const [categoryId, ids] of byCategory) {
+      for (let i = 0; i < ids.length; i += 1000) {
+        await tx
+          .update(catalogProducts)
+          .set(categoryId ? { categoryId, categoryState: "guess", updatedAt: now } : { categoryId: null, categoryState: "none", updatedAt: now })
+          .where(and(inArray(catalogProducts.id, ids.slice(i, i + 1000)), inArray(catalogProducts.categoryState, ["guess", "none"])));
+      }
+    }
+    return changes.length;
+  });
 }

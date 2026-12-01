@@ -119,4 +119,14 @@ Price lists per warehouse (#3), ISACO robot (#22), Torob (#7). No delete of prod
   stock-sheet / price-list import and each time «دسته‌بندی» opens (all old goods on the first visit).
   It never touches `confirmed`.
 - Product form: a category changed there becomes `confirmed` (emptied → `none`); left as loaded,
-  the state stays. Editing words, «دوباره حدس بزن» and learning are #33.
+  the state stays.
+
+## Guess words, re-guess, learning (#33)
+
+- `ui/category-words.tsx`: `WordsEditor` (tags in the ✎ card), `ReguessButton`, `WordSuggestions`.
+- One word, one category: compared after `normalizeSearch` (`wordOwner`), under an advisory lock.
+  A word of another category moves only with `move=1` (the manager said «بله»).
+- «دوباره حدس بزن»: `countReguess` (read only), then `applyReguess`; both use `reguessChanges`, which
+  never lists `confirmed` goods.
+- After «انتقال به…», `moveToCategory` returns `suggestWords` (first word, first two words of the
+  moved names); nothing is added until the manager ticks and presses «افزودن».

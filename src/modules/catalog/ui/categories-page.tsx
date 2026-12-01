@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { groupFa } from "@/lib/money";
 import { requireManager } from "@/modules/staff";
-import { categoryTree, guessPendingCategories, listCategoryQueue } from "../service";
+import { categoryTree, guessPendingCategories, listCategoryQueue, listCategoryWords } from "../service";
 import { CATEGORY_QUEUES, categoryQueueParam, type CategoryQueue } from "../rules";
 import { CategoryWorkspace } from "./category-queue";
+import { ReguessButton } from "./category-words";
 
 // «دسته‌بندی» (#27): the work lists of goods whose category the site guessed, could not guess, or
 // the manager confirmed, beside the category tree (with its editing).
@@ -23,10 +24,11 @@ export async function CategoriesAdmin({ searchParams }: { searchParams: SearchPa
 
   // Goods not guessed yet (all of them on the first visit, or ones made by hand) are guessed now.
   await guessPendingCategories();
-  const [nodes, list] = await Promise.all([categoryTree(), listCategoryQueue(queue)]);
+  const [nodes, list, words] = await Promise.all([categoryTree(), listCategoryQueue(queue), listCategoryWords()]);
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
       <nav className="flex flex-wrap gap-2">
         {CATEGORY_QUEUES.map((qu) => (
           <Link
@@ -38,8 +40,10 @@ export async function CategoriesAdmin({ searchParams }: { searchParams: SearchPa
           </Link>
         ))}
       </nav>
+      <ReguessButton />
+      </div>
       {/* A new list starts with no filters or ticks. */}
-      <CategoryWorkspace key={queue} queue={queue} rows={list.rows} nodes={nodes} />
+      <CategoryWorkspace key={queue} queue={queue} rows={list.rows} nodes={nodes} words={words} />
     </div>
   );
 }

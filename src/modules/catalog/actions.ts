@@ -8,6 +8,7 @@ import {
   carNodeSchema,
   categoryBulkSchema,
   categoryMoveSchema,
+  categoryWordSchema,
   isValidCode,
   listItemSchema,
   parseStockSheetRows,
@@ -17,13 +18,18 @@ import {
   productFlagsSchema,
   productFormSchema,
   type StockRowError,
+  type WordSuggestion,
 } from "./rules";
 import {
   addPhoto,
   saveCarNode,
   setMakerVisible,
   approveIsacoWaiting,
+  addCategoryWord,
+  applyReguess,
   confirmCategories,
+  countReguess,
+  removeCategoryWord,
   moveToCategory,
   chooseIsacoWarehouse,
   createProduct,
@@ -41,6 +47,7 @@ import {
   setProductFlag,
   updateProduct,
   type ImportReport,
+  type ReguessItem,
 } from "./service";
 import { requireManager } from "@/modules/staff";
 import { readPdfStockRows } from "./pdf-list";
@@ -344,7 +351,14 @@ export async function saveProductFitsAction(formData: FormData): Promise<{ ok?: 
 
 // ── «دسته‌بندی» (#27) ───────────────────────────────────────────────────────────────────
 
-export type CategoryBulkState = { ok?: boolean; error?: string; message?: string };
+export type CategoryBulkState = {
+  ok?: boolean;
+  error?: string;
+  message?: string;
+  /** After «انتقال به…» (#33): words the manager may add to the category. */
+  suggestions?: WordSuggestion[];
+  categoryId?: string;
+};
 
 /** «تأیید» on ticked goods of «منتظر تأیید». Manager only. */
 export async function confirmCategoriesAction(formData: FormData): Promise<CategoryBulkState> {
@@ -364,5 +378,56 @@ export async function moveToCategoryAction(formData: FormData): Promise<Category
   const res = await moveToCategory(parsed.data.ids, parsed.data.categoryId);
   if (!res.ok) return { error: res.error };
   refreshAll();
-  return { ok: true, message: `${res.moved.toLocaleString("fa-IR")} کالا منتقل و تأیید شد` };
+  return {
+    ok: true,
+    message: `${res.moved.toLocaleString("fa-IR")} کالا منتقل و تأیید شد`,
+    suggestions: res.suggestions,
+    categoryId: parsed.data.categoryId,
+  };
+}
+
+// ── Guess words (#33) ──────────────────────────────────────────────────────────────────
+
+export type WordState = { ok?: boolean; error?: string; /** The word is in this category: ask to move it. */ conflict?: string };
+
+/** «+ کلمه» in a category's ✎ card, or a ticked suggestion. Manager only. */
+export async function addCategoryWordAction(formData: FormData): Promise<WordState> {
+  await requireManager();
+  const parsed = categoryWordSchema.safeParse({
+    categoryId: formData.get("categoryId"),
+    word: formData.get("word"),
+    move: formData.get("move") || undefined,
+  });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const res = await addCategoryWord(parsed.data);
+  if (!res.ok) return { error: res.error, conflict: res.conflict };
+  refreshAll();
+  return { ok: true };
+}
+
+/** ✕ on a word tag. Manager only. */
+export async function removeCategoryWordAction(formData: FormData): Promise<WordState> {
+  await requireManager();
+  const id = z.uuid().safeParse(formData.get("id"));
+  if (!id.success) return { error: "کلمه پیدا نشد" };
+  await removeCategoryWord(id.data);
+  refreshAll();
+  return { ok: true };
+}
+
+/** «دوباره حدس بزن», first step: the count. Manager only. */
+export async function countReguessAction(): Promise<{ count: number; items: ReguessItem[]; stamp: string }> {
+  await requireManager();
+  return countReguess();
+}
+
+/** «دوباره حدس بزن» after «بله». Manager only. */
+export async function applyReguessAction(stamp: string): Promise<{ count?: number; error?: string }> {
+  await requireManager();
+  const parsed = z.string().regex(/^[0-9a-f]{64}$/).safeParse(stamp);
+  if (!parsed.success) return { error: "دوباره «دوباره حدس بزن» را بزنید" };
+  const count = await applyReguess(parsed.data);
+  if (count === null) return { error: "کلمه‌ها یا کالاها از وقتی جدول باز شد عوض شده‌اند. دوباره «دوباره حدس بزن» را بزنید." };
+  refreshAll();
+  return { count };
 }

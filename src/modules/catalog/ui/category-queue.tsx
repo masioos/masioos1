@@ -12,15 +12,27 @@ import {
   type CategoryQueue,
   type CategoryRow,
   type CategoryRowFilters,
+  type StoredWord,
 } from "../rules";
 import { CategoryTree, type TreeNode } from "./category-tree";
+import { WordSuggestions } from "./category-words";
 import { EditCell } from "./goods-table";
 import { selectClass } from "./options";
 
 // «دسته‌بندی» (#27): the tree beside one work list. The list filters and sorts in the browser like
 // «کالاها»; tick goods, then «تأیید» (the site's guess becomes confirmed) or «انتقال به…».
 
-export function CategoryWorkspace({ queue, rows, nodes }: { queue: CategoryQueue; rows: CategoryRow[]; nodes: TreeNode[] }) {
+export function CategoryWorkspace({
+  queue,
+  rows,
+  nodes,
+  words,
+}: {
+  queue: CategoryQueue;
+  rows: CategoryRow[];
+  nodes: TreeNode[];
+  words: StoredWord[];
+}) {
   const [f, setF] = useState<CategoryRowFilters>(NO_CATEGORY_ROW_FILTERS);
   const [dir, setDir] = useState<"asc" | "desc">("asc");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -75,7 +87,13 @@ export function CategoryWorkspace({ queue, rows, nodes }: { queue: CategoryQueue
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[21rem_1fr]">
-      <CategoryTree nodes={nodes} selected={f.category} onSelect={(id) => setF({ ...f, category: id })} total={rows.length} />
+      <CategoryTree
+        nodes={nodes}
+        words={words}
+        selected={f.category}
+        onSelect={(id) => setF({ ...f, category: id })}
+        total={rows.length}
+      />
 
       <section className="flex min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-white p-2 shadow-sm">
@@ -113,6 +131,17 @@ export function CategoryWorkspace({ queue, rows, nodes }: { queue: CategoryQueue
           {result.error && <span className="text-destructive text-sm">{result.error}</span>}
           {result.ok && !pending && <span className="text-sm text-green-700">✓ {result.message}</span>}
         </div>
+
+        {result.ok && result.categoryId && (result.suggestions?.length ?? 0) > 0 && (
+          <WordSuggestions
+            key={JSON.stringify(result.suggestions)}
+            categoryId={result.categoryId}
+            categoryLabel={label.get(result.categoryId) ?? ""}
+            suggestions={result.suggestions ?? []}
+            ownerLabel={(id) => label.get(id) ?? ""}
+            close={() => setResult({ ...result, suggestions: [] })}
+          />
+        )}
 
         <div className="flex items-center gap-3 text-sm">
           <span className="text-muted-foreground">
