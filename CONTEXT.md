@@ -5,6 +5,7 @@ One word, one meaning. Use these words in code, issues and chat. Persian in brac
 | Term | Meaning |
 | ---- | ------- |
 | **Warehouse** (انبار) | A stock owner whose goods the shop sells: our own stock, a supplier, or a seller in the bazaar ("warehouse of Mr. A"). Has its own goods, prices and bank card. |
+| **Direct purchase** (خرید مستقیم) | A warehouse switch set by the manager. A cart with only goods of such warehouses, all priced and with an empty cart note, skips staff confirmation: the request starts accepted and the shopper pays at once (#6). |
 | **Off warehouse** (انبار خاموش) | A warehouse the manager switched off for a while. Its goods are either hidden in the shop or shown as «ناموجود», as chosen when switching off. Switching on restores each good as it was. |
 | **Goods / Product** (کالا) | An item a warehouse offers. Belongs to exactly one warehouse; the same part from another brand or warehouse is another product. Its technical code (کد فنی) is unique. |
 | **Purchase price** (قیمت خرید) | What the goods cost us, in Toman. Staff only. Empty = «برای قیمت تماس بگیرید». |

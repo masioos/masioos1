@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useActionState, useEffect, useRef } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { saveNoteAction, setQuantityAction, submitRequestAction } from "../actions";
@@ -32,18 +32,24 @@ export function QuantitySelect({ productId, unit, quantity }: { productId: strin
 /**
  * The note box and «ثبت درخواست». Signed out: the note is saved and the shopper is sent to sign in.
  * Signed in: the address is asked for here (prefilled from the last request).
+ * `direct` (#6): the cart skips staff confirmation; a note typed now cancels that (the page agrees
+ * once the note is saved).
  */
 export function SubmitForm({
   note,
   signedIn,
   lastAddress,
   blocked,
+  direct,
 }: {
   note: string;
   signedIn: boolean;
   lastAddress: string;
   blocked: string | null;
+  direct: boolean;
 }) {
+  const [typedNote, setTypedNote] = useState(note);
+  const isDirect = direct && typedNote.trim() === "";
   const [state, formAction, pending] = useActionState(submitRequestAction, {});
   const [noteState, saveNote, savingNote] = useActionState(saveNoteAction, {});
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -76,7 +82,10 @@ export function SubmitForm({
           id="note"
           name="note"
           defaultValue={note}
-          onChange={(e) => autoSave(e.currentTarget.value, 1000)}
+          onChange={(e) => {
+            setTypedNote(e.currentTarget.value);
+            autoSave(e.currentTarget.value, 1000);
+          }}
           onBlur={(e) => autoSave(e.currentTarget.value, 0)}
           maxLength={NOTE_MAX}
           rows={3}
@@ -118,13 +127,28 @@ export function SubmitForm({
       )}
       {blocked && <p className="text-destructive text-sm">{blocked}</p>}
       {state.error && <p className="text-destructive text-sm">{state.error}</p>}
+      {isDirect && (
+        <p className="rounded-md border border-green-300 bg-green-50 px-3 py-2 text-sm font-medium text-green-800">
+          این سبد بدون نیاز به تأیید فروشگاه ثبت می‌شود و می‌توانید همین الان پرداخت کنید.
+        </p>
+      )}
       <Button type="submit" disabled={pending || !!blocked} className="justify-self-start">
-        {pending ? "در حال ثبت…" : signedIn ? "ثبت درخواست" : "ورود و ثبت درخواست"}
+        {pending
+          ? "در حال ثبت…"
+          : isDirect
+            ? signedIn
+              ? "ثبت و پرداخت"
+              : "ورود، ثبت و پرداخت"
+            : signedIn
+              ? "ثبت درخواست"
+              : "ورود و ثبت درخواست"}
       </Button>
-      <p className="text-muted-foreground text-xs">
-        مشتری ارجمند سفارش شما بعد از ثبت، «در انتظار تأیید فروشگاه» خواهد بود. فاکتور نهایی بعد از تأیید مشخص
-        می‌شود. باسپاس از یاری شما ...
-      </p>
+      {!isDirect && (
+        <p className="text-muted-foreground text-xs">
+          مشتری ارجمند سفارش شما بعد از ثبت، «در انتظار تأیید فروشگاه» خواهد بود. فاکتور نهایی بعد از تأیید مشخص
+          می‌شود. باسپاس از یاری شما ...
+        </p>
+      )}
     </form>
   );
 }

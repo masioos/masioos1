@@ -107,6 +107,12 @@ export const switchSchema = z.object({
   mode: z.enum(["hidden", "unavailable", "on"], "یکی از دو حالت را انتخاب کنید"),
 });
 
+/** The «خرید مستقیم» switch on a warehouse row (#6): "1" = on, "0" = off. */
+export const directSchema = z.object({
+  id: z.uuid("انبار پیدا نشد"),
+  on: z.enum(["1", "0"], "درخواست درست نیست").transform((v) => v === "1"),
+});
+
 /**
  * What a shopper gets of one good: the good's own flags, then its warehouse's switch on top.
  * The switch only adds; it never makes a hidden or «ناموجود» good show or sell.

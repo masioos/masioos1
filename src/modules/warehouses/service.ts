@@ -92,3 +92,15 @@ export async function getWarehouseOffModes(): Promise<Map<string, OffMode>> {
     .where(isNotNull(warehouses.offMode));
   return new Map(rows.flatMap((r) => (r.offMode ? [[r.id, r.offMode] as const] : [])));
 }
+
+/** «خرید مستقیم» on or off for one warehouse (#6). False when there is no such warehouse. */
+export async function setWarehouseDirect(id: string, on: boolean): Promise<boolean> {
+  const rows = await db.update(warehouses).set({ directPurchase: on }).where(eq(warehouses.id, id)).returning({ id: warehouses.id });
+  return rows.length > 0;
+}
+
+/** The warehouses with «خرید مستقیم» on (#6): the cart and submit decide with it. Few rows. */
+export async function getDirectWarehouseIds(): Promise<Set<string>> {
+  const rows = await db.select({ id: warehouses.id }).from(warehouses).where(eq(warehouses.directPurchase, true));
+  return new Set(rows.map((r) => r.id));
+}

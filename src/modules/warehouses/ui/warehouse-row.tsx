@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { moveWarehouseAction, saveWarehouseAction } from "../actions";
 import type { OffMode } from "../rules";
+import { DirectSwitch } from "./direct-switch";
 import { WarehouseSwitch } from "./warehouse-switch";
 
 type Part = "info" | "card" | "profit" | "prefix";
@@ -24,7 +25,7 @@ export function WarehouseRow({
 }: {
   first: boolean;
   last: boolean;
-  w: { id: string; name: string; ownerName: string; cardNumber: string; cardHolder: string; profit: string; codePrefix: string; isIsaco: boolean; offMode: OffMode | null };
+  w: { id: string; name: string; ownerName: string; cardNumber: string; cardHolder: string; profit: string; codePrefix: string; isIsaco: boolean; offMode: OffMode | null; direct: boolean };
   selected: boolean;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -96,6 +97,7 @@ export function WarehouseRow({
           {selected ? "▼" : "◀"} {w.isIsaco ? "ایساکو" : "پنل"}
         </Link>
         <WarehouseSwitch id={w.id} name={w.name} offMode={w.offMode} />
+        <DirectSwitch id={w.id} on={w.direct} />
       </TableCell>
       <TableCell className="p-0">
         <form
