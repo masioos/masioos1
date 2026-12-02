@@ -19,6 +19,7 @@ import {
 } from "../actions";
 import { DEFAULT_DEADLINE_HOURS, MAX_DEADLINE_HOURS, rowTotal, type DiscountKind, type Unit } from "../rules";
 import { fa, selectClass, textareaClass, toman, UNIT_NAMES } from "./format";
+import { MessagePhotosInput, useMessagePhotos } from "./message-photos-input";
 import { ProfitCell, profitCellClass } from "./request-view";
 
 function Status({ state, pending, ok = "ذخیره شد" }: { state: FormState; pending: boolean; ok?: string }) {
@@ -260,12 +261,16 @@ export function StaffActions({
   requestId,
   canConfirm,
   canReject,
+  photosLeft,
 }: {
   requestId: string;
   canConfirm: boolean;
   canReject: boolean;
+  photosLeft: number;
 }) {
   const [msg, sendMsg, sending] = useActionState(sendMessageAction, {});
+  const photos = useMessagePhotos(msg);
+  const photoCount = photos.photos.length;
   const [conf, confirm, confirming] = useActionState(confirmRequestAction, {});
   const [rej, reject, rejecting] = useActionState(rejectRequestAction, {});
   const pending = sending || confirming || rejecting;
@@ -277,9 +282,9 @@ export function StaffActions({
   const done = { msg: "پیام فرستاده شد", conf: "تأیید شد", rej: "رد شد" }[last];
 
   return (
-    <form key={doneKey} action={sendMsg} className="grid gap-3 rounded-xl border p-4">
+    <form key={doneKey} action={(fd) => sendMsg(photos.withPhotos(fd))} className="grid gap-3">
       <input type="hidden" name="requestId" value={requestId} />
-      <Label htmlFor="message" className="font-bold">
+      <Label htmlFor="message" className="sr-only">
         پیام برای مشتری
       </Label>
       <textarea
@@ -287,9 +292,10 @@ export function StaffActions({
         name="message"
         rows={3}
         maxLength={2000}
-        className={textareaClass}
-        placeholder="اگر «تأیید» یا «رد» را بزنید، این پیام هم همراهش فرستاده می‌شود."
+        className={`${textareaClass} rounded-xl bg-sky-50/50`}
+        placeholder="پیام برای مشتری… (اگر «تأیید» یا «رد» را بزنید، این پیام هم همراهش فرستاده می‌شود.)"
       />
+      <MessagePhotosInput left={photosLeft} state={photos} />
       {canConfirm && (
         <label className="flex flex-wrap items-center gap-2 text-sm">
           مهلت پاسخ مشتری
@@ -298,16 +304,16 @@ export function StaffActions({
         </label>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="outline" disabled={pending} onClick={() => setLast("msg")}>
-          فرستادن پیام
+        <Button type="submit" disabled={pending} onClick={() => setLast("msg")} className="bg-sky-600 hover:bg-sky-700">
+          فرستادن پیام ➤
         </Button>
         {canConfirm && (
-          <Button type="submit" formAction={confirm} disabled={pending} onClick={() => setLast("conf")} className="bg-green-700 hover:bg-green-800">
+          <Button type="submit" formAction={confirm} disabled={pending || photoCount > 0} onClick={() => setLast("conf")} className="bg-green-700 hover:bg-green-800">
             تأیید و فرستادن برای مشتری
           </Button>
         )}
         {canReject && (
-          <Button type="submit" formAction={reject} variant="destructive" disabled={pending} onClick={() => setLast("rej")}>
+          <Button type="submit" formAction={reject} variant="destructive" disabled={pending || photoCount > 0} onClick={() => setLast("rej")}>
             رد درخواست
           </Button>
         )}
@@ -315,6 +321,9 @@ export function StaffActions({
       {!pending && shown.error && <p className="text-destructive text-sm">{shown.error}</p>}
       {!pending && shown.ok && <p className="text-sm text-green-700">{done}</p>}
       {canReject && <p className="text-muted-foreground text-xs">برای «رد درخواست»، دلیل را در همین کادر بنویسید.</p>}
+      {photoCount > 0 && (canConfirm || canReject) && (
+        <p className="text-muted-foreground text-xs">عکس فقط با «فرستادن پیام» می‌رود؛ برای تأیید یا رد، اول عکس‌ها را بفرستید یا بردارید.</p>
+      )}
     </form>
   );
 }

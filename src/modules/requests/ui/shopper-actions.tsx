@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
+import { MessagePhotosInput, useMessagePhotos } from "./message-photos-input";
 import {
   acceptRequestAction,
   cancelRequestAction,
@@ -58,18 +59,28 @@ export function AcceptDeclineButtons({ requestId, deadlineSeen }: { requestId: s
 }
 
 /** The shopper writes to the shop on this request. */
-export function ShopperMessageForm({ requestId }: { requestId: string }) {
+export function ShopperMessageForm({ requestId, photosLeft }: { requestId: string; photosLeft: number }) {
   const [state, formAction, pending] = useActionState(shopperMessageAction, {});
+  const photos = useMessagePhotos(state);
   return (
-    <form key={state.ok ? state.attempt : "keep"} action={formAction} className="grid gap-2">
+    <form key={state.ok ? state.attempt : "keep"} action={(fd) => formAction(photos.withPhotos(fd))} className="grid gap-2">
       <input type="hidden" name="requestId" value={requestId} />
-      <label htmlFor="shopper-message" className="text-sm font-medium">
+      <label htmlFor="shopper-message" className="sr-only">
         پیام برای فروشگاه
       </label>
-      <textarea id="shopper-message" name="message" rows={2} maxLength={2000} required className={textareaClass} />
+      <textarea
+        id="shopper-message"
+        name="message"
+        rows={2}
+        maxLength={2000}
+        required={photos.photos.length === 0}
+        placeholder="پیام خود را برای فروشگاه بنویسید…"
+        className={`${textareaClass} rounded-xl bg-sky-50/50`}
+      />
+      <MessagePhotosInput left={photosLeft} state={photos} />
       <div className="flex items-center gap-2">
-        <Button type="submit" size="sm" disabled={pending}>
-          {pending ? "در حال فرستادن…" : "فرستادن پیام"}
+        <Button type="submit" size="sm" disabled={pending} className="bg-sky-600 hover:bg-sky-700">
+          {pending ? "در حال فرستادن…" : "فرستادن پیام ➤"}
         </Button>
         {state.error && <span className="text-destructive text-sm">{state.error}</span>}
         {state.ok && !pending && <span className="text-sm text-green-700">فرستاده شد</span>}

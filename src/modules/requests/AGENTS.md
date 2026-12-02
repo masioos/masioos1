@@ -57,6 +57,11 @@ Rules:
 - Messages go both ways (`requests_messages.from_shopper`). Staff have one message box: «فرستادن پیام»,
   «تأیید» (sends it too) and «رد» (it is the reason). The shopper may write while awaiting,
   confirmed or accepted (`canDo("shopperMessage")`).
+- Photos in messages (#11): `requests_message_photos`, at most 4 per request (shopper + staff together,
+  `checkMessagePhotos`, checked with the request row locked). The browser makes each photo smaller
+  (`ui/message-photos-input.tsx`, canvas, JPEG ≤ 1600 px); the server checks size ≤ 10 MB and the real type.
+  Files in `UPLOAD_DIR/message-photos`, served at `/requests/message-photos/<file>` to staff and that
+  request's shopper only (`readMessagePhoto`). Staff photos go only with «فرستادن پیام». Never deleted.
 - Alerts (`ui/alerts.tsx`, sounds in `ui/sounds.ts`, Web Audio, no file):
   admin polls every 3 s — `staff_seen_at` null → request sound, `staff_unread_message_at` set →
   message sound; opening the request clears both. The orange number beside «درخواست‌ها» (`StaffAlert`, fed by

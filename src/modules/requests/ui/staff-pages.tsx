@@ -257,10 +257,16 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
         </section>
       )}
 
-      <Messages messages={r.messages} viewer="staff" />
-      {canDo("message", r.status) && (
-        <StaffActions requestId={r.id} canConfirm={canDo("confirm", r.status)} canReject={canDo("reject", r.status)} />
-      )}
+      <Messages messages={r.messages} viewer="staff" customerSeenAt={r.customerSeenAt}>
+        {canDo("message", r.status) && (
+          <StaffActions
+            requestId={r.id}
+            canConfirm={canDo("confirm", r.status)}
+            canReject={canDo("reject", r.status)}
+            photosLeft={r.photosLeft}
+          />
+        )}
+      </Messages>
     </div>
   );
 }

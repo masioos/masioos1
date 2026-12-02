@@ -84,8 +84,9 @@ export async function MyRequest({ params, searchParams }: { params: Promise<{ id
           <p className="text-sm whitespace-pre-line">{r.note}</p>
         </section>
       )}
-      <Messages messages={r.messages} viewer="shopper" />
-      {canDo("shopperMessage", r.status) && <ShopperMessageForm requestId={r.id} />}
+      <Messages messages={r.messages} viewer="shopper">
+        {canDo("shopperMessage", r.status) && <ShopperMessageForm requestId={r.id} photosLeft={r.photosLeft} />}
+      </Messages>
       <section className="text-muted-foreground flex flex-col gap-1 text-sm">
         <p>آدرس تحویل: {r.address}</p>
         <p>ثبت: {faDateTime(r.createdAt)}</p>

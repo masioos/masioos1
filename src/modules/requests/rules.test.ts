@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  seenByShopper,
+  checkMessagePhotos,
+  messageSchema,
+  photosLeft,
+  shrinkSize,
+  PHOTO_LIMIT_TEXT,
   alertList,
   alertRow,
   alertStepLabel,
@@ -505,5 +511,49 @@ describe("alertRow (#39)", () => {
   });
   it("an unread mark with no shopper message text still says «پیام تازه»", () => {
     expect(alertRow({ ...base, unreadAt: new Date() }).message).toBe("");
+  });
+});
+
+describe("photos in messages (#11)", () => {
+  it("4 photos in total per request", () => {
+    expect(checkMessagePhotos(4, 0)).toEqual({ ok: true });
+    expect(checkMessagePhotos(2, 2)).toEqual({ ok: true });
+    expect(checkMessagePhotos(3, 2)).toEqual({ ok: false, error: "فقط ۲ عکس دیگر می‌شود فرستاد" });
+    expect(checkMessagePhotos(1, 4)).toEqual({ ok: false, error: PHOTO_LIMIT_TEXT });
+    expect(checkMessagePhotos(0, 4)).toEqual({ ok: true });
+  });
+  it("photos left never below 0", () => {
+    expect(photosLeft(1)).toBe(3);
+    expect(photosLeft(6)).toBe(0);
+  });
+  const id = "00000000-0000-4000-8000-000000000001";
+  it("a message may be photos only", () => {
+    expect(messageSchema.safeParse({ requestId: id, message: "  ", hasPhotos: true }).success).toBe(true);
+  });
+  it("neither text nor photos is refused", () => {
+    const r = messageSchema.safeParse({ requestId: id, message: " " });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.message).toBe("متن پیام را بنویسید");
+  });
+  it("text alone is still fine", () => {
+    expect(messageSchema.safeParse({ requestId: id, message: "سلام" }).success).toBe(true);
+  });
+  it("shrinks the longest side to 1600, shape kept", () => {
+    expect(shrinkSize(4000, 3000)).toEqual({ width: 1600, height: 1200 });
+    expect(shrinkSize(800, 600)).toEqual({ width: 800, height: 600 });
+    expect(shrinkSize(3000, 4000)).toEqual({ width: 1200, height: 1600 });
+  });
+});
+
+describe("seenByShopper", () => {
+  const sent = new Date("2026-12-02T10:00:00Z");
+  it("not seen when the shopper never opened the request", () => {
+    expect(seenByShopper(sent, null)).toBe(false);
+  });
+  it("not seen when the last visit was before the message", () => {
+    expect(seenByShopper(sent, new Date("2026-12-02T09:59:00Z"))).toBe(false);
+  });
+  it("seen when the shopper opened the request after it", () => {
+    expect(seenByShopper(sent, new Date("2026-12-02T10:05:00Z"))).toBe(true);
   });
 });

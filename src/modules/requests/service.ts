@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { and, asc, count, desc, eq, gt, inArray, lte, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { cookies } from "next/headers";
@@ -24,6 +24,9 @@ import {
   refundable,
   statusAfterPayments,
   MAX_RECEIPT_BYTES,
+  MAX_MESSAGE_PHOTO_BYTES,
+  checkMessagePhotos,
+  photosLeft,
   type DeliveryMethod,
   historyNote,
   type HistoryKind,
@@ -49,6 +52,7 @@ import {
   requestsCarts,
   requestsHistory,
   requestsMessages,
+  requestsMessagePhotos,
   requestsPayments,
   requestsRefunds,
   requestsRequests,
@@ -363,7 +367,11 @@ export type RequestDetails = {
   deadlineAt: Date | null;
   createdAt: Date;
   rows: (typeof requestsRows.$inferSelect)[];
-  messages: { id: string; body: string; fromShopper: boolean; createdAt: Date }[];
+  messages: { id: string; body: string; fromShopper: boolean; createdAt: Date; photos: string[] }[];
+  /** How many more photos the conversation may take (#11). */
+  photosLeft: number;
+  /** When the shopper last opened this request: staff see ✓✓ on the messages sent before it. */
+  customerSeenAt: Date | null;
   subtotal: number;
   discount: number;
   discountKind: DiscountKind;
@@ -391,7 +399,7 @@ async function loadRequest(where: SQL): Promise<RequestDetails | null> {
   await connection(); // reads the clock: request time only
   const [r] = await db.select().from(requestsRequests).where(where);
   if (!r) return null;
-  const [rows, messages, payments, refunds] = await Promise.all([
+  const [rows, messages, payments, refunds, photos] = await Promise.all([
     db.select().from(requestsRows).where(eq(requestsRows.requestId, r.id)).orderBy(asc(requestsRows.position)),
     db
       .select({
@@ -405,7 +413,14 @@ async function loadRequest(where: SQL): Promise<RequestDetails | null> {
       .orderBy(asc(requestsMessages.createdAt)),
     db.select().from(requestsPayments).where(eq(requestsPayments.requestId, r.id)).orderBy(desc(requestsPayments.createdAt)),
     db.select().from(requestsRefunds).where(eq(requestsRefunds.requestId, r.id)).orderBy(asc(requestsRefunds.createdAt)),
+    db
+      .select({ messageId: requestsMessagePhotos.messageId, fileName: requestsMessagePhotos.fileName })
+      .from(requestsMessagePhotos)
+      .where(eq(requestsMessagePhotos.requestId, r.id))
+      .orderBy(asc(requestsMessagePhotos.position)),
   ]);
+  const photosOf = new Map<string, string[]>();
+  for (const p of photos) photosOf.set(p.messageId, [...(photosOf.get(p.messageId) ?? []), p.fileName]);
   return {
     id: r.id,
     number: r.number,
@@ -417,7 +432,9 @@ async function loadRequest(where: SQL): Promise<RequestDetails | null> {
     deadlineAt: r.deadlineAt,
     createdAt: r.createdAt,
     rows,
-    messages,
+    messages: messages.map((m) => ({ ...m, photos: photosOf.get(m.id) ?? [] })),
+    photosLeft: photosLeft(photos.length),
+    customerSeenAt: r.customerSeenAt,
     discountKind: r.discountKind,
     discountValue: r.discountValue,
     ...invoiceTotals(rows, { kind: r.discountKind, value: r.discountValue }),
@@ -819,29 +836,116 @@ async function notifyCustomer(tx: Pick<typeof db, "update">, requestId: string) 
   await tx.update(requestsRequests).set({ customerNotifyAt: new Date() }).where(eq(requestsRequests.id, requestId));
 }
 
-export async function sendMessage(requestId: string, body: string): Promise<Result> {
+export async function sendMessage(requestId: string, body: string, files: File[] = []): Promise<Result> {
   const allowed = await requireStatus(requestId, "message");
   if (!allowed.ok) return allowed;
-  await db.transaction(async (tx) => {
-    await tx.insert(requestsMessages).values({ requestId, body });
-    await notifyCustomer(tx, requestId);
-  });
-  return { ok: true };
+  return addMessage(requestId, body, false, files, (r) => canDo("message", effectiveStatus(r, new Date())), (tx) => notifyCustomer(tx, requestId));
+}
+
+// ── Photos in messages (#11) ───────────────────────────────────────────────────────────
+
+/** UPLOAD_DIR/message-photos: private, served only to staff and the request's shopper. */
+function messagePhotosDir() {
+  return path.resolve(/*turbopackIgnore: true*/ env.UPLOAD_DIR, "message-photos");
+}
+
+const BAD_PHOTO = "عکس باید jpg، png یا webp و کمتر از ۱۰ مگابایت باشد";
+
+/** Every picked photo is checked before anything is written (the browser's label is not trusted). */
+async function checkPhotoFiles(files: File[]): Promise<{ ok: true; photos: { bytes: Uint8Array; type: string }[] } | { ok: false; error: string }> {
+  const photos: { bytes: Uint8Array; type: string }[] = [];
+  for (const f of files) {
+    if (f.size > MAX_MESSAGE_PHOTO_BYTES) return { ok: false, error: BAD_PHOTO };
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const type = detectImageType(bytes);
+    if (!type) return { ok: false, error: BAD_PHOTO };
+    photos.push({ bytes, type });
+  }
+  return { ok: true, photos };
+}
+
+/**
+ * Writes a message and its photos. The request row is locked first, so two people sending photos
+ * at once cannot pass the 4-photo limit together. Files written for a failed save are removed.
+ */
+async function addMessage(
+  requestId: string,
+  body: string,
+  fromShopper: boolean,
+  files: File[],
+  /** Still allowed, checked again with the row locked (it may have closed meanwhile). */
+  allowed: (r: typeof requestsRequests.$inferSelect) => boolean,
+  after: (tx: Tx) => Promise<void>,
+): Promise<Result> {
+  const checked = await checkPhotoFiles(files);
+  if (!checked.ok) return checked;
+  const written: string[] = [];
+  try {
+    return await db.transaction(async (tx): Promise<Result> => {
+      const [r] = await tx.select().from(requestsRequests).where(eq(requestsRequests.id, requestId)).for("update");
+      if (!r || !allowed(r)) return { ok: false, error: NOT_ALLOWED };
+      if (checked.photos.length > 0) {
+        const [{ n }] = await tx
+          .select({ n: count() })
+          .from(requestsMessagePhotos)
+          .where(eq(requestsMessagePhotos.requestId, requestId));
+        const limit = checkMessagePhotos(checked.photos.length, n);
+        if (!limit.ok) return limit;
+      }
+      const [m] = await tx.insert(requestsMessages).values({ requestId, body, fromShopper }).returning({ id: requestsMessages.id });
+      if (checked.photos.length > 0) {
+        await mkdir(messagePhotosDir(), { recursive: true });
+        for (const [position, p] of checked.photos.entries()) {
+          const fileName = `${randomUUID()}.${p.type}`;
+          written.push(fileName); // before writing: a half-written file is removed too
+          await writeFile(path.join(/*turbopackIgnore: true*/ messagePhotosDir(), fileName), p.bytes);
+          await tx.insert(requestsMessagePhotos).values({ messageId: m.id, requestId, fileName, position });
+        }
+      }
+      await after(tx);
+      return { ok: true };
+    });
+  } catch (e) {
+    await Promise.all(written.map((f) => unlink(path.join(/*turbopackIgnore: true*/ messagePhotosDir(), f)).catch(() => {})));
+    throw e;
+  }
+}
+
+/** A message photo: staff, or the signed-in shopper of that request; anyone else gets null. */
+export async function readMessagePhoto(name: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  if (!isSafePhotoName(name)) return null;
+  if (!(await getCurrentStaff())) {
+    const customer = await getCurrentCustomer();
+    if (!customer) return null;
+    const [own] = await db
+      .select({ id: requestsMessagePhotos.id })
+      .from(requestsMessagePhotos)
+      .innerJoin(requestsRequests, eq(requestsRequests.id, requestsMessagePhotos.requestId))
+      .where(and(eq(requestsMessagePhotos.fileName, name), eq(requestsRequests.customerId, customer.id)));
+    if (!own) return null;
+  }
+  try {
+    const bytes = await readFile(path.join(/*turbopackIgnore: true*/ messagePhotosDir(), name));
+    const ext = name.slice(name.lastIndexOf(".") + 1) as keyof typeof PHOTO_CONTENT_TYPES;
+    return { bytes, contentType: PHOTO_CONTENT_TYPES[ext] };
+  } catch {
+    return null;
+  }
 }
 
 /** A shopper writes to staff on their own request. Staff hear the message sound. */
-export async function sendShopperMessage(customerId: string, requestId: string, body: string): Promise<Result> {
+export async function sendShopperMessage(customerId: string, requestId: string, body: string, files: File[] = []): Promise<Result> {
   const [r] = await db
     .select()
     .from(requestsRequests)
     .where(and(eq(requestsRequests.id, requestId), eq(requestsRequests.customerId, customerId)));
   if (!r) return { ok: false, error: "درخواست پیدا نشد" };
   if (!canDo("shopperMessage", effectiveStatus(r, new Date()))) return { ok: false, error: NOT_ALLOWED };
-  await db.transaction(async (tx) => {
-    await tx.insert(requestsMessages).values({ requestId, body, fromShopper: true });
+  const own = (row: typeof requestsRequests.$inferSelect) =>
+    row.customerId === customerId && canDo("shopperMessage", effectiveStatus(row, new Date()));
+  return addMessage(requestId, body, true, files, own, async (tx) => {
     await tx.update(requestsRequests).set({ staffUnreadMessageAt: new Date() }).where(eq(requestsRequests.id, requestId));
   });
-  return { ok: true };
 }
 
 export async function confirmRequest(staffId: string, requestId: string, hours: number | null, message: string): Promise<Result> {

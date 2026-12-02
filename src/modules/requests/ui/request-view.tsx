@@ -1,6 +1,8 @@
+import Image from "next/image";
+import { ChatScroll } from "./chat-scroll";
 import type { ReactNode } from "react";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { quantityTotal, rowProfit, rowTotal, type ProfitRow, type Status } from "../rules";
+import { quantityTotal, rowProfit, rowTotal, seenByShopper, type ProfitRow, type Status } from "../rules";
 import type { RequestDetails } from "../service";
 import { fa, faDateTime, toman, UNIT_NAMES } from "./format";
 
@@ -209,27 +211,86 @@ export function TotalFooter({
 }
 
 /** The conversation on a request. `viewer` decides whose messages are «you». */
-export function Messages({ messages, viewer }: Pick<RequestDetails, "messages"> & { viewer: "shopper" | "staff" }) {
-  if (messages.length === 0) return null;
+export function Messages({
+  messages,
+  viewer,
+  customerSeenAt = null,
+  children,
+}: Pick<RequestDetails, "messages"> & { viewer: "shopper" | "staff"; customerSeenAt?: Date | null; children?: ReactNode }) {
+  if (messages.length === 0 && !children) return null;
+  const title = viewer === "shopper" ? "گفتگو با فروشگاه" : "گفتگو با مشتری";
+  const photoCount = messages.reduce((n, m) => n + m.photos.length, 0);
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="font-bold">پیام‌ها</h2>
-      <ul className="flex flex-col gap-2">
+    <section className="overflow-hidden rounded-2xl border border-sky-200 shadow-sm">
+      <header className="flex items-center justify-between gap-2 bg-gradient-to-l from-sky-600 to-sky-500 px-4 py-3 text-white">
+        <h2 className="flex items-center gap-2 font-bold">
+          <span aria-hidden className="flex size-8 items-center justify-center rounded-full bg-white/20 text-base">
+            💬
+          </span>
+          {title}
+        </h2>
+        <span className="text-xs text-sky-50">
+          {fa(messages.length)} پیام{photoCount > 0 && ` · ${fa(photoCount)} عکس`}
+        </span>
+      </header>
+      <ChatScroll
+        count={messages.length}
+        className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto bg-sky-50/60 bg-[radial-gradient(circle_at_1px_1px,rgb(14_165_233/0.12)_1px,transparent_0)] [background-size:18px_18px] p-4"
+      >
+        {messages.length === 0 && <p className="text-muted-foreground py-6 text-center text-sm">هنوز پیامی نیست. اولین پیام را بنویسید.</p>}
         {messages.map((m) => {
           const mine = viewer === "shopper" ? m.fromShopper : !m.fromShopper;
-          const who = m.fromShopper ? (viewer === "shopper" ? "شما" : "مشتری") : "فروشگاه";
+          const who = m.fromShopper ? (viewer === "shopper" ? "شما" : "مشتری") : viewer === "staff" ? "فروشگاه (شما)" : "فروشگاه";
           return (
-            <li
-              key={m.id}
-              className={`max-w-[85%] rounded-lg p-3 text-sm ${mine ? "bg-primary/10 self-start" : "bg-amber-50 self-end border border-amber-200"}`}
-            >
-              <p className="mb-1 text-xs font-bold">{who}</p>
-              <p className="whitespace-pre-line">{m.body}</p>
-              <p className="text-muted-foreground mt-1 text-xs">{faDateTime(m.createdAt)}</p>
-            </li>
+            <div key={m.id} className={`flex items-end gap-2 ${mine ? "flex-row" : "flex-row-reverse"}`}>
+              <span
+                aria-hidden
+                className={`flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${m.fromShopper ? "bg-amber-500" : "bg-sky-600"}`}
+              >
+                {m.fromShopper ? "م" : "ف"}
+              </span>
+              <div
+                className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm ${
+                  mine ? "rounded-br-sm bg-sky-600 text-white" : "rounded-bl-sm border border-amber-200 bg-white"
+                }`}
+              >
+                <p className={`mb-0.5 text-xs font-bold ${mine ? "text-sky-100" : "text-amber-700"}`}>{who}</p>
+                {m.body && <p className="leading-6 whitespace-pre-line">{m.body}</p>}
+                {m.photos.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {m.photos.map((p, i) => (
+                      <a key={p} href={`/requests/message-photos/${p}`} target="_blank" rel="noreferrer" title="باز کردن عکس در اندازه‌ی بزرگ">
+                        <Image
+                          src={`/requests/message-photos/${p}`}
+                          alt={`عکس ${fa(i + 1)} پیام`}
+                          width={112}
+                          height={112}
+                          unoptimized
+                          className="size-28 rounded-lg border-2 border-white/70 bg-white object-cover transition hover:scale-[1.03]"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                )}
+                <p className={`mt-1 flex items-center justify-end gap-1.5 text-[11px] ${mine ? "text-sky-100" : "text-muted-foreground"}`}>
+                  {faDateTime(m.createdAt)}
+                  {/* Staff: did the shopper see the shop's message? */}
+                  {viewer === "staff" &&
+                    !m.fromShopper &&
+                    (seenByShopper(m.createdAt, customerSeenAt) ? (
+                      <span className="font-bold text-white" title="مشتری این پیام را دیده است">
+                        ✓✓ دیده شد
+                      </span>
+                    ) : (
+                      <span title="فرستاده شد؛ مشتری هنوز ندیده است">✓ هنوز دیده نشده</span>
+                    ))}
+                </p>
+              </div>
+            </div>
           );
         })}
-      </ul>
+      </ChatScroll>
+      {children && <div className="border-t border-sky-200 bg-white p-3">{children}</div>}
     </section>
   );
 }

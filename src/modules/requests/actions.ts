@@ -166,11 +166,12 @@ export async function declineRequestAction(prev: FormState, formData: FormData) 
 
 /** The shopper writes to the shop on their own request. */
 export async function shopperMessageAction(prev: FormState, formData: FormData): Promise<FormState> {
-  const parsed = messageSchema.safeParse(Object.fromEntries(formData));
+  const photos = photoFiles(formData);
+  const parsed = messageSchema.safeParse({ ...Object.fromEntries(formData), hasPhotos: photos.length > 0 });
   if (!parsed.success) return fail(prev, first(parsed.error));
   const customer = await getCurrentCustomer();
   if (!customer) return fail(prev, "دوباره وارد شوید");
-  const res = await sendShopperMessage(customer.id, parsed.data.requestId, parsed.data.message);
+  const res = await sendShopperMessage(customer.id, parsed.data.requestId, parsed.data.message, photos);
   if (!res.ok) return fail(prev, res.error);
   refresh();
   return { ok: true, attempt: (prev.attempt ?? 0) + 1 };
@@ -222,9 +223,15 @@ export async function invoiceDiscountAction(prev: FormState, formData: FormData)
 }
 
 export async function sendMessageAction(prev: FormState, formData: FormData): Promise<FormState> {
-  const parsed = messageSchema.safeParse(Object.fromEntries(formData));
+  const photos = photoFiles(formData);
+  const parsed = messageSchema.safeParse({ ...Object.fromEntries(formData), hasPhotos: photos.length > 0 });
   if (!parsed.success) return fail(prev, first(parsed.error));
-  return staffStep(prev, () => sendMessage(parsed.data.requestId, parsed.data.message));
+  return staffStep(prev, () => sendMessage(parsed.data.requestId, parsed.data.message, photos));
+}
+
+/** The photos picked for a message (#11); empty file boxes are ignored. Checked in the service. */
+function photoFiles(formData: FormData): File[] {
+  return formData.getAll("photos").filter((f): f is File => f instanceof File && f.size > 0);
 }
 
 export async function confirmRequestAction(prev: FormState, formData: FormData): Promise<FormState> {
