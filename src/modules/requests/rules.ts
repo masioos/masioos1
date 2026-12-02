@@ -675,3 +675,64 @@ export function canShip(method: DeliveryMethod | null, code: string): SubmitChec
   if (needsTrackingCode(method) && code.trim() === "") return { ok: false, error: "کد رهگیری مرسوله را بنویسید" };
   return { ok: true };
 }
+
+// ── Alert box on the orange number (#39) ──────────────────────────────────────────────
+
+/** What the shopper's new step was, from the status it left the request in. */
+export function alertStepLabel(status: Status): string {
+  switch (status) {
+    case "awaiting":
+      return "درخواست تازه";
+    case "cancelled":
+      return "لغو کرد";
+    case "accepted":
+      return "فاکتور را پذیرفت";
+    case "declined":
+      return "فاکتور را نپذیرفت";
+    case "payment_sent":
+      return "پرداخت فرستاد";
+    default:
+      return "تغییر تازه";
+  }
+}
+
+/** The first words of a message on one line: cut on a word at most `max` characters, with «…». */
+export function messagePreview(body: string, max = 40): string {
+  const line = body.replace(/\s+/g, " ").trim();
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** Newest first; the first `limit` rows and how many more there are. */
+export function alertList<T extends { at: Date }>(items: readonly T[], limit = 10): { rows: T[]; more: number } {
+  const sorted = [...items].sort((a, b) => b.at.getTime() - a.at.getTime());
+  return { rows: sorted.slice(0, limit), more: Math.max(0, sorted.length - limit) };
+}
+
+/**
+ * One request waiting for staff → one row of the alert box: the shopper's new step (when staff
+ * have not seen it) and the newest unread shopper message, together; its time is the newer one.
+ */
+export function alertRow(r: {
+  id: string;
+  number: number;
+  customerName: string;
+  status: Status;
+  updatedAt: Date;
+  staffSeenAt: Date | null;
+  unreadAt: Date | null;
+  lastShopperMessage: string | null;
+}): { id: string; number: number; customerName: string; step: string | null; message: string | null; at: Date } {
+  const newStep = r.staffSeenAt === null;
+  const times = [newStep ? r.updatedAt : null, r.unreadAt].filter((t): t is Date => t !== null);
+  return {
+    id: r.id,
+    number: r.number,
+    customerName: r.customerName,
+    step: newStep ? alertStepLabel(r.status) : null,
+    message: r.unreadAt ? messagePreview(r.lastShopperMessage ?? "") : null,
+    at: new Date(Math.max(...times.map((t) => t.getTime()))),
+  };
+}

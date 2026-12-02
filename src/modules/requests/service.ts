@@ -36,6 +36,8 @@ import {
   clampQuantity,
   deadlineFrom,
   effectiveStatus,
+  alertList,
+  alertRow,
   invoiceTotals,
   type DiscountKind,
   type Action,
@@ -598,18 +600,76 @@ export async function staffAttentionCount(): Promise<number> {
   return n;
 }
 
+/** One row of the box on the orange number (#39). */
+export type StaffAlertRow = {
+  id: string;
+  number: number;
+  customerName: string;
+  /** «درخواست تازه», «لغو کرد»… when staff have not seen the shopper's last step. */
+  step: string | null;
+  /** First words of the newest shopper message, when one is unread. */
+  message: string | null;
+  at: Date;
+};
+
+export type StaffAlerts = {
+  /** For the sounds: requests with a new shopper step, and with an unread shopper message. */
+  steps: number;
+  messages: number;
+  /** The orange number: requests with either. */
+  total: number;
+  rows: StaffAlertRow[];
+  more: number;
+};
+
 /**
- * For the admin alert sounds: requests with a new shopper step (new, cancelled, accepted…)
- * and requests with an unread shopper message. Each has its own sound.
+ * The orange number, its sounds and the box under it (#39): requests waiting for staff.
+ * `tab`: only that tab of the requests page; `limit`: rows in the box (10).
  */
-export async function staffAlertCounts(): Promise<{ steps: number; messages: number }> {
-  const [row] = await db
+export async function staffAlertList(opts: { tab?: StaffTab; limit?: number } = {}): Promise<StaffAlerts> {
+  if (opts.tab) await connection(); // the tab rule reads the clock (Cache Components)
+  const inTab = opts.tab ? tabWhere(opts.tab, new Date()) : undefined;
+  const reqs = await db
     .select({
-      steps: sql<number>`count(*) filter (where ${requestsRequests.staffSeenAt} is null)`.mapWith(Number),
-      messages: sql<number>`count(*) filter (where ${requestsRequests.staffUnreadMessageAt} is not null)`.mapWith(Number),
+      id: requestsRequests.id,
+      number: requestsRequests.number,
+      status: requestsRequests.status,
+      customerId: requestsRequests.customerId,
+      updatedAt: requestsRequests.updatedAt,
+      staffSeenAt: requestsRequests.staffSeenAt,
+      unreadAt: requestsRequests.staffUnreadMessageAt,
     })
-    .from(requestsRequests);
-  return row ?? { steps: 0, messages: 0 };
+    .from(requestsRequests)
+    .where(and(or(isNull(requestsRequests.staffSeenAt), isNotNull(requestsRequests.staffUnreadMessageAt)), inTab));
+  const withMessage = reqs.filter((r) => r.unreadAt).map((r) => r.id);
+  const [lastMessages, customers] = await Promise.all([
+    withMessage.length === 0
+      ? []
+      : db
+          .selectDistinctOn([requestsMessages.requestId], { requestId: requestsMessages.requestId, body: requestsMessages.body })
+          .from(requestsMessages)
+          .where(and(inArray(requestsMessages.requestId, withMessage), eq(requestsMessages.fromShopper, true)))
+          .orderBy(requestsMessages.requestId, desc(requestsMessages.createdAt)),
+    getCustomersByIds([...new Set(reqs.map((r) => r.customerId))]),
+  ]);
+  const bodyOf = new Map(lastMessages.map((m) => [m.requestId, m.body]));
+  const { rows, more } = alertList(
+    reqs.map((r) =>
+      alertRow({
+        ...r,
+        customerName: customers.get(r.customerId)?.fullName ?? "",
+        lastShopperMessage: bodyOf.get(r.id) ?? null,
+      }),
+    ),
+    opts.limit,
+  );
+  return {
+    steps: reqs.filter((r) => r.staffSeenAt === null).length,
+    messages: withMessage.length,
+    total: reqs.length,
+    rows,
+    more,
+  };
 }
 
 /** «آخرین رسیدگی»: the name on the newest history line of each request. */
