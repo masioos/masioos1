@@ -40,7 +40,8 @@ import {
   setCartNote,
   setCartQuantity,
   myUnseenCount,
-  staffAlertCounts,
+  staffAlertList,
+  type StaffAlerts,
   submitRequest,
   confirmPayment,
   markCollecting,
@@ -245,10 +246,10 @@ export async function reopenRequestAction(prev: FormState, formData: FormData): 
   return staffStep(prev, (by) => reopenRequest(by.id, parsed.data.requestId));
 }
 
-/** Polled by the admin alert every few seconds. */
-export async function staffAlertCountsAction(): Promise<{ steps: number; messages: number }> {
+/** Polled by the admin alert every few seconds: the orange number, its sounds and its box (#39). */
+export async function staffAlertsAction(): Promise<StaffAlerts> {
   await requireStaff();
-  return staffAlertCounts();
+  return staffAlertList();
 }
 
 // ── Payment and order (#19) ────────────────────────────────────────────────────────────

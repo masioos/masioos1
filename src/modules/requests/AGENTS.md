@@ -59,6 +59,8 @@ Rules:
   confirmed or accepted (`canDo("shopperMessage")`).
 - Alerts (`ui/alerts.tsx`, sounds in `ui/sounds.ts`, Web Audio, no file):
   admin polls every 3 s — `staff_seen_at` null → request sound, `staff_unread_message_at` set →
-  message sound; opening the request clears both. A signed-in shopper polls every 5 s —
+  message sound; opening the request clears both. The orange number beside «درخواست‌ها» (`StaffAlert`, fed by
+  `staffAlertList`) opens a box on hover / tap (#39): up to 10 requests, newest first, each with number,
+  shopper, the step (`alertStepLabel`) and the first words of an unread message (`messagePreview`). A signed-in shopper polls every 5 s —
   `customer_notify_at` > `customer_seen_at` → header marker + shopper sound.
 - Reads that use the clock call `connection()` first (Cache Components).

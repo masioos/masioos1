@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  alertList,
+  alertRow,
+  alertStepLabel,
+  messagePreview,
   gatewayAmount,
   paymentDayOptions,
   paymentProgress,
@@ -425,5 +429,81 @@ describe("several payments (more than one card)", () => {
     expect(gatewayAmount(1_000_000, 10)).toBe(1_100_000);
     expect(gatewayAmount(8_605_000, 15)).toBe(9_895_750);
     expect(gatewayAmount(1000, 0)).toBe(1000);
+  });
+});
+
+describe("alert box (#39)", () => {
+  it("names each shopper step", () => {
+    expect(alertStepLabel("awaiting")).toBe("درخواست تازه");
+    expect(alertStepLabel("cancelled")).toBe("لغو کرد");
+    expect(alertStepLabel("accepted")).toBe("فاکتور را پذیرفت");
+    expect(alertStepLabel("declined")).toBe("فاکتور را نپذیرفت");
+    expect(alertStepLabel("payment_sent")).toBe("پرداخت فرستاد");
+    expect(alertStepLabel("shipped")).toBe("تغییر تازه");
+  });
+  it("keeps a short message as it is", () => {
+    expect(messagePreview("سلام، موجود است؟")).toBe("سلام، موجود است؟");
+  });
+  it("puts a message on one line", () => {
+    expect(messagePreview("سلام\n\n  قطعه   رسید")).toBe("سلام قطعه رسید");
+  });
+  it("cuts a long message on a word, with «…»", () => {
+    const p = messagePreview("لطفاً این قطعه را با پیک بفرستید چون فردا صبح زود لازمش دارم و عجله دارم");
+    expect(p.endsWith("…")).toBe(true);
+    expect(p.length).toBeLessThanOrEqual(41);
+    expect("لطفاً این قطعه را با پیک بفرستید چون فردا صبح زود".startsWith(p.slice(0, -1))).toBe(true);
+    expect(p.slice(0, -1).endsWith(" ")).toBe(false);
+  });
+  it("cuts one very long word at the limit", () => {
+    expect(messagePreview("ا".repeat(60))).toBe(`${"ا".repeat(40)}…`);
+  });
+  it("lists the newest first, at most 10, and counts the rest", () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({ id: i, at: new Date(2026, 0, 1, 0, i) }));
+    const { rows, more } = alertList(items);
+    expect(rows).toHaveLength(10);
+    expect(rows[0].id).toBe(11);
+    expect(rows[9].id).toBe(2);
+    expect(more).toBe(2);
+    expect(alertList(items.slice(0, 3)).more).toBe(0);
+  });
+});
+
+describe("alertRow (#39)", () => {
+  const base = {
+    id: "r1",
+    number: 12,
+    customerName: "علی",
+    status: "accepted" as const,
+    updatedAt: new Date("2026-12-01T10:00:00Z"),
+    staffSeenAt: null,
+    unreadAt: null,
+    lastShopperMessage: null,
+  };
+  it("a new step only", () => {
+    const row = alertRow(base);
+    expect(row.step).toBe("فاکتور را پذیرفت");
+    expect(row.message).toBeNull();
+    expect(row.at).toEqual(base.updatedAt);
+  });
+  it("a new message only (step already seen)", () => {
+    const unreadAt = new Date("2026-12-01T11:00:00Z");
+    const row = alertRow({ ...base, staffSeenAt: new Date("2026-12-01T10:30:00Z"), unreadAt, lastShopperMessage: "کی می‌رسد؟" });
+    expect(row.step).toBeNull();
+    expect(row.message).toBe("کی می‌رسد؟");
+    expect(row.at).toEqual(unreadAt);
+  });
+  it("both in one row, at the newer time", () => {
+    const row = alertRow({
+      ...base,
+      updatedAt: new Date("2026-12-01T12:00:00Z"),
+      unreadAt: new Date("2026-12-01T11:00:00Z"),
+      lastShopperMessage: "سلام",
+    });
+    expect(row.step).toBe("فاکتور را پذیرفت");
+    expect(row.message).toBe("سلام");
+    expect(row.at).toEqual(new Date("2026-12-01T12:00:00Z"));
+  });
+  it("an unread mark with no shopper message text still says «پیام تازه»", () => {
+    expect(alertRow({ ...base, unreadAt: new Date() }).message).toBe("");
   });
 });

@@ -46,10 +46,12 @@ export async function StaffMenu({ requestsBadge }: { requestsBadge: ReactNode })
   return (
     <>
       <span className="font-bold">مدیریت</span>
-      <Link href="/admin/requests" className="text-primary hover:underline">
-        درخواست‌ها
+      <span className="flex items-center gap-1">
+        <Link href="/admin/requests" className="text-primary hover:underline">
+          درخواست‌ها
+        </Link>
         {requestsBadge}
-      </Link>
+      </span>
       {links.map((l) => (
         <Link key={l.href} href={l.href} className="text-primary hover:underline">
           {l.label}

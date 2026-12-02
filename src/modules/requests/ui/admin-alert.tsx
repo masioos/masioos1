@@ -1,14 +1,10 @@
-import { staffAlertCounts, staffAttentionCount } from "../service";
+import { getCurrentStaff } from "@/modules/staff";
+import { staffAlertList } from "../service";
 import { StaffAlert } from "./alerts";
-import { fa } from "./format";
 
-/** Admin menu link «درخواست‌ها (n)» plus the sound alerts. Place inside <Suspense>. */
+/** Admin menu: the orange number beside «درخواست‌ها», its sounds and its box (#39). Place inside <Suspense>. */
 export async function RequestsMenuBadge() {
-  const [n, counts] = await Promise.all([staffAttentionCount(), staffAlertCounts()]);
-  return (
-    <>
-      {n > 0 && <span className="ms-1 rounded-full bg-amber-500 px-2 text-xs text-white">{fa(n)}</span>}
-      <StaffAlert initial={counts} />
-    </>
-  );
+  // Shopper names and messages: staff only, wherever this is placed.
+  if (!(await getCurrentStaff())) return null;
+  return <StaffAlert initial={await staffAlertList()} />;
 }

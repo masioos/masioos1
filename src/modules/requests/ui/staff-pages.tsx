@@ -5,7 +5,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { isUuid } from "../ids";
 import { canDo, HISTORY_LABELS, rowProfit, parseStaffTab, profitTotal, quantityTotal, STAFF_STATUS_NAMES, STAFF_TABS } from "../rules";
 import { canSee, requireStaff } from "@/modules/staff";
-import { getRequestForStaff, listRequestsForStaff, staffTabCounts } from "../service";
+import { getRequestForStaff, listRequestsForStaff, staffAlertList, staffTabCounts } from "../service";
+import { AlertBox } from "./alerts";
 import { ClickableRow } from "./clickable-row";
 import { StaffPayment } from "./payment-view";
 import { fa, faDateTime, toman } from "./format";
@@ -27,29 +28,42 @@ export async function RequestsTable({ searchParams }: { searchParams: SearchPara
   await requireStaff();
   const sp = await searchParams;
   const tab = parseStaffTab(sp.tab);
-  const [list, counts] = await Promise.all([listRequestsForStaff(tab), staffTabCounts()]);
+  const boxTabs = STAFF_TABS.filter((t) => t.tab !== "all");
+  const [list, counts, everyAlert, ...tabAlerts] = await Promise.all([
+    listRequestsForStaff(tab),
+    staffTabCounts(),
+    // Each row's «تازه» says what is new (#39).
+    staffAlertList({ limit: Infinity }),
+    ...boxTabs.map((t) => staffAlertList({ tab: t.tab })),
+  ]);
+  const alertOf = new Map(everyAlert.rows.map((a) => [a.id, a]));
+  const tabAlert = new Map(boxTabs.map((t, i) => [t.tab, tabAlerts[i]]));
+  const tabHref = (t: string) => (t === "new" ? "/admin/requests" : `/admin/requests?tab=${t}`);
   return (
     <div className="flex flex-col gap-4">
       <nav className="flex flex-wrap gap-2 border-b pb-2 text-sm">
-        {STAFF_TABS.map((t) => (
-          <Link
-            key={t.tab}
-            href={t.tab === "new" ? "/admin/requests" : `/admin/requests?tab=${t.tab}`}
-            aria-current={t.tab === tab ? "page" : undefined}
-            className={
-              t.tab === tab
-                ? "bg-primary text-primary-foreground rounded-md px-3 py-1.5 font-bold"
-                : "hover:bg-muted rounded-md px-3 py-1.5"
-            }
-          >
-            {t.name} ({fa(counts[t.tab].n)})
-            {t.tab !== "all" && counts[t.tab].attention > 0 && (
-              <span className="ms-1.5 rounded-full bg-amber-500 px-1.5 text-xs text-white" title="پیام یا تغییر تازه از مشتری">
-                {fa(counts[t.tab].attention)}
-              </span>
-            )}
-          </Link>
-        ))}
+        {STAFF_TABS.map((t) => {
+          const alerts = tabAlert.get(t.tab);
+          return (
+            <span
+              key={t.tab}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 ${t.tab === tab ? "bg-primary text-primary-foreground font-bold" : "hover:bg-muted"}`}
+            >
+              <Link href={tabHref(t.tab)} aria-current={t.tab === tab ? "page" : undefined}>
+                {t.name} ({fa(counts[t.tab].n)})
+              </Link>
+              {alerts && alerts.total > 0 && (
+                <AlertBox
+                  label={`${fa(alerts.total)} درخواست با خبر تازه در «${t.name}»`}
+                  rows={alerts.rows}
+                  more={alerts.more}
+                  moreHref={tabHref(t.tab)}
+                  className="px-1.5"
+                />
+              )}
+            </span>
+          );
+        })}
       </nav>
       {list.length === 0 ? (
         <p>درخواستی نیست.</p>
@@ -79,7 +93,17 @@ export async function RequestsTable({ searchParams }: { searchParams: SearchPara
                   <Link href={`/admin/requests/${r.id}`} className="text-primary underline">
                     {fa(r.number)}
                   </Link>
-                  {r.needsAttention && <span className="ms-2 rounded-full bg-amber-500 px-2 text-xs text-white">تازه</span>}
+                  {r.needsAttention && (
+                    <span className="ms-2">
+                      {alertOf.has(r.id) ? (
+                        <AlertBox label={`چه چیزی در درخواست ${fa(r.number)} تازه است`} rows={[alertOf.get(r.id)!]}>
+                          تازه
+                        </AlertBox>
+                      ) : (
+                        <span className="rounded-full bg-amber-500 px-2 text-xs text-white">تازه</span>
+                      )}
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell>
                   {r.customerName}
