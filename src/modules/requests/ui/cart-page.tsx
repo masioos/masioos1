@@ -91,7 +91,7 @@ export async function CartPage() {
           </div>
         </div>
       )}
-      <SubmitForm note={cart.note} signedIn={!!customer} lastAddress={customer?.lastAddress ?? ""} blocked={blocked} />
+      <SubmitForm note={cart.note} signedIn={!!customer} lastAddress={customer?.lastAddress ?? ""} blocked={blocked} direct={cart.direct} />
     </div>
   );
 }

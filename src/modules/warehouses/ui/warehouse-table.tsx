@@ -58,6 +58,7 @@ export async function WarehouseTable({ searchParams }: { searchParams: SearchPar
                   codePrefix: w.codePrefix ?? "",
                   isIsaco: w.id === isacoId,
                   offMode: w.offMode,
+                  direct: w.directPurchase,
                 }}
               />
             ))}

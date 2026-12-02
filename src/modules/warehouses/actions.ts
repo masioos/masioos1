@@ -1,12 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { codePrefixSchema, moveSchema, newWarehouseSchema, setCardSchema, setInfoSchema, setProfitSchema, switchSchema } from "./rules";
+import { codePrefixSchema, moveSchema, newWarehouseSchema, setCardSchema, setInfoSchema, setProfitSchema, switchSchema, directSchema } from "./rules";
 import {
   createWarehouse,
   moveWarehouse,
   setWarehouseCard,
   setWarehouseCodePrefix,
+  setWarehouseDirect,
   setWarehouseInfo,
   setWarehouseOffMode,
   setWarehouseProfit,
@@ -83,6 +84,17 @@ export async function switchWarehouseAction(formData: FormData): Promise<{ error
     return { error: "انبار پیدا نشد" };
   }
   // The shop shows, hides or marks all this warehouse's goods at once.
+  revalidatePath("/", "layout");
+  return {};
+}
+
+/** «خرید مستقیم» on a warehouse row (#6). Manager only. */
+export async function directPurchaseAction(formData: FormData): Promise<{ error?: string }> {
+  await requireManager();
+  const parsed = directSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+  if (!(await setWarehouseDirect(parsed.data.id, parsed.data.on))) return { error: "انبار پیدا نشد" };
+  // Open carts show or drop the green «ثبت و پرداخت» line.
   revalidatePath("/", "layout");
   return {};
 }

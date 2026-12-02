@@ -1,4 +1,4 @@
-import { integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 // Tables owned by the warehouses module. Table names start with the module name.
 export const warehouses = pgTable("warehouses", {
@@ -20,6 +20,9 @@ export const warehouses = pgTable("warehouses", {
   // Switched off by the manager (#4): its goods are hidden in the shop, or shown «ناموجود».
   // null = on. The goods' own flags are never changed, so switching on restores them as they were.
   offMode: text("off_mode", { enum: ["hidden", "unavailable"] }),
+  // «خرید مستقیم» (#6): a cart of only this kind of warehouse's goods, all priced and with no note,
+  // skips staff confirmation (requests' `isDirectCart`). Manager only; off by default.
+  directPurchase: boolean("direct_purchase").notNull().default(false),
   // Place in the warehouses list (0 = first); the manager moves rows with ▲ ▼.
   position: integer("position").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

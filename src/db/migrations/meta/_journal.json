@@ -260,6 +260,13 @@
       "when": 1796210159656,
       "tag": "0036_message_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796218824555,
+      "tag": "0037_direct_purchase",
+      "breakpoints": true
     }
   ]
 }

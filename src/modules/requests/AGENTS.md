@@ -68,4 +68,9 @@ Rules:
   `staffAlertList`) opens a box on hover / tap (#39): up to 10 requests, newest first, each with number,
   shopper, the step (`alertStepLabel`) and the first words of an unread message (`messagePreview`). A signed-in shopper polls every 5 s —
   `customer_notify_at` > `customer_seen_at` → header marker + shopper sound.
+- «خرید مستقیم» (#6): `rules.isDirectCart` — at least one line, every line from a warehouse with the switch on
+  (`getDirectWarehouseIds` of warehouses), every line priced, note blank. The cart then shows a green line and
+  «ثبت و پرداخت»; `submitRequest` decides again and inserts it as accepted (`direct = true`, deadline 12 h,
+  `suggestPayee`). No history row (it needs a staff id): staff pages show «خرید مستقیم» and a first
+  «تأیید خودکار (خرید مستقیم)» line from `direct`. «ویرایش فاکتور» works as on any accepted request.
 - Reads that use the clock call `connection()` first (Cache Components).

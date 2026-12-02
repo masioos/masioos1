@@ -58,6 +58,22 @@ export function canSubmit(lines: readonly CartLine[], note: string): SubmitCheck
   return { ok: true };
 }
 
+/**
+ * «خرید مستقیم» (#6): the cart skips staff confirmation only when it has at least one line, every
+ * line can still be bought, is from a warehouse with the switch on and has a shop price, and the
+ * cart note is blank.
+ */
+export function isDirectCart(
+  lines: readonly (Pick<CartLine, "shopPriceToman" | "isActive" | "isUnavailable"> & { warehouseId: string | null })[],
+  note: string,
+  directWarehouses: ReadonlySet<string>,
+): boolean {
+  if (lines.length === 0 || note.trim() !== "") return false;
+  return lines.every(
+    (l) => !isProblemLine(l) && l.shopPriceToman !== null && l.warehouseId !== null && directWarehouses.has(l.warehouseId),
+  );
+}
+
 export const NOTE_MAX = 2000;
 
 export const noteSchema = z.string().trim().max(NOTE_MAX, "متن توضیحات خیلی بلند است");
@@ -684,7 +700,9 @@ export function canShip(method: DeliveryMethod | null, code: string): SubmitChec
 // ── Alert box on the orange number (#39) ──────────────────────────────────────────────
 
 /** What the shopper's new step was, from the status it left the request in. */
-export function alertStepLabel(status: Status): string {
+export function alertStepLabel(status: Status, direct = false): string {
+  // A «خرید مستقیم» order waits for its payment, not for staff: no invoice was sent to accept.
+  if (direct && status === "accepted") return "خرید مستقیم، منتظر پرداخت";
   switch (status) {
     case "awaiting":
       return "درخواست تازه";
@@ -725,6 +743,7 @@ export function alertRow(r: {
   number: number;
   customerName: string;
   status: Status;
+  direct?: boolean;
   updatedAt: Date;
   staffSeenAt: Date | null;
   unreadAt: Date | null;
@@ -736,7 +755,7 @@ export function alertRow(r: {
     id: r.id,
     number: r.number,
     customerName: r.customerName,
-    step: newStep ? alertStepLabel(r.status) : null,
+    step: newStep ? alertStepLabel(r.status, r.direct) : null,
     message: r.unreadAt ? messagePreview(r.lastShopperMessage ?? "") : null,
     at: new Date(Math.max(...times.map((t) => t.getTime()))),
   };

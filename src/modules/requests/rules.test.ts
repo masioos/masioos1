@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isDirectCart,
   seenByShopper,
   checkMessagePhotos,
   messageSchema,
@@ -445,6 +446,9 @@ describe("alert box (#39)", () => {
     expect(alertStepLabel("accepted")).toBe("فاکتور را پذیرفت");
     expect(alertStepLabel("declined")).toBe("فاکتور را نپذیرفت");
     expect(alertStepLabel("payment_sent")).toBe("پرداخت فرستاد");
+    // #6: a direct order was never offered as an invoice.
+    expect(alertStepLabel("accepted", true)).toBe("خرید مستقیم، منتظر پرداخت");
+    expect(alertStepLabel("payment_sent", true)).toBe("پرداخت فرستاد");
     expect(alertStepLabel("shipped")).toBe("تغییر تازه");
   });
   it("keeps a short message as it is", () => {
@@ -555,5 +559,36 @@ describe("seenByShopper", () => {
   });
   it("seen when the shopper opened the request after it", () => {
     expect(seenByShopper(sent, new Date("2026-12-02T10:05:00Z"))).toBe(true);
+  });
+});
+
+describe("isDirectCart (#6)", () => {
+  const direct = new Set(["w1", "w2"]);
+  const line = (warehouseId: string | null, shopPriceToman: number | null = 100_000) => ({
+    warehouseId,
+    shopPriceToman,
+    isActive: true,
+    isUnavailable: false,
+  });
+  it("is direct when every line is from a direct warehouse, priced, and the note is empty", () => {
+    expect(isDirectCart([line("w1"), line("w2")], "", direct)).toBe(true);
+  });
+  it("waits for confirmation when one line is from another warehouse", () => {
+    expect(isDirectCart([line("w1"), line("w3")], "", direct)).toBe(false);
+    expect(isDirectCart([line(null)], "", direct)).toBe(false);
+  });
+  it("waits for confirmation when one line has no price", () => {
+    expect(isDirectCart([line("w1"), line("w1", null)], "", direct)).toBe(false);
+  });
+  it("waits for confirmation when the cart note has text; spaces only do not count", () => {
+    expect(isDirectCart([line("w1")], "۲ عدد دیگر هم می‌خواهم", direct)).toBe(false);
+    expect(isDirectCart([line("w1")], "  \t ", direct)).toBe(true);
+  });
+  it("is not direct when a line can no longer be bought", () => {
+    expect(isDirectCart([line("w1"), { ...line("w1"), isUnavailable: true }], "", direct)).toBe(false);
+    expect(isDirectCart([{ ...line("w1"), isActive: false }], "", direct)).toBe(false);
+  });
+  it("is never direct with no lines (a note-only cart)", () => {
+    expect(isDirectCart([], "", direct)).toBe(false);
   });
 });

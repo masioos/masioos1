@@ -30,3 +30,5 @@ It never writes a good's flags: catalog's shop reads and the cart apply it on re
 | `ui/`                 | React components                                        |
 
 This module is the reference pattern. A new module copies this shape.
+- «خرید مستقیم» (#6): `direct_purchase`, a tick box on each row (`ui/direct-switch.tsx`, manager only).
+  `getDirectWarehouseIds` is read by requests to decide whether a cart skips staff confirmation.

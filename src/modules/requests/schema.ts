@@ -80,6 +80,8 @@ export const requestsRequests = pgTable("requests_requests", {
   status: text("status", { enum: requestStatuses }).notNull().default("awaiting"),
   address: text("address").notNull(),
   note: text("note").notNull().default(""),
+  // Sent as «خرید مستقیم» (#6): started accepted, no staff confirmation. Stays true after «ویرایش فاکتور».
+  direct: boolean("direct").notNull().default(false),
   rejectReason: text("reject_reason").notNull().default(""),
   deadlineAt: ts("deadline_at"),
   createdAt: ts("created_at").notNull().defaultNow(),

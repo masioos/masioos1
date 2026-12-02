@@ -13,7 +13,7 @@ import { groupFa } from "@/lib/money";
 import { getCartProducts, getProductForStaff, getPurchasePrices, type CartProduct } from "@/modules/catalog";
 import { getCurrentCustomer, getCustomersByIds, saveLastAddress } from "@/modules/customers";
 import { canSee, getCurrentStaff, getStaffNames, noteStaffAction, type CurrentStaff } from "@/modules/staff";
-import { listWarehouses } from "@/modules/warehouses";
+import { getDirectWarehouseIds, listWarehouses } from "@/modules/warehouses";
 import {
   beforePayment,
   canCancelOrder,
@@ -36,6 +36,7 @@ import {
   canDo,
   canSubmit,
   cartTotal,
+  isDirectCart,
   clampQuantity,
   deadlineFrom,
   effectiveStatus,
@@ -156,20 +157,22 @@ async function ensureCart(): Promise<string> {
   return row.id;
 }
 
-export type CartViewLine = CartLine & { code: string; name: string };
-export type CartView = { lines: CartViewLine[]; note: string; total: number; hasUnpriced: boolean };
+export type CartViewLine = CartLine & { code: string; name: string; warehouseId: string };
+/** `direct`: sent now, it would skip staff confirmation (#6, `isDirectCart`). */
+export type CartView = { lines: CartViewLine[]; note: string; total: number; hasUnpriced: boolean; direct: boolean };
 
 /** The cart with today's prices and flags. */
 export async function getCartView(): Promise<CartView> {
   const id = await currentCartId();
-  if (!id) return { lines: [], note: "", total: 0, hasUnpriced: false };
+  if (!id) return { lines: [], note: "", total: 0, hasUnpriced: false, direct: false };
   const [cart] = await db.select({ note: requestsCarts.note }).from(requestsCarts).where(eq(requestsCarts.id, id));
   const rows = await db
     .select({ productId: requestsCartLines.productId, quantity: requestsCartLines.quantity })
     .from(requestsCartLines)
     .where(eq(requestsCartLines.cartId, id))
     .orderBy(asc(requestsCartLines.addedAt));
-  const products = new Map((await getCartProducts(rows.map((r) => r.productId))).map((p) => [p.id, p]));
+  const [found, directIds] = await Promise.all([getCartProducts(rows.map((r) => r.productId)), getDirectWarehouseIds()]);
+  const products = new Map(found.map((p) => [p.id, p]));
   const lines: CartViewLine[] = rows.flatMap((r) => {
     const p = products.get(r.productId);
     if (!p) return [];
@@ -183,10 +186,12 @@ export async function getCartView(): Promise<CartView> {
         shopPriceToman: p.shopPriceToman,
         isActive: p.isActive,
         isUnavailable: p.isUnavailable,
+        warehouseId: p.warehouseId,
       },
     ];
   });
-  return { lines, note: cart?.note ?? "", ...cartTotal(lines) };
+  const note = cart?.note ?? "";
+  return { lines, note, ...cartTotal(lines), direct: isDirectCart(lines, note, directIds) };
 }
 
 export async function cartItemCount(): Promise<number> {
@@ -236,7 +241,11 @@ export async function setCartNote(note: string) {
 
 // ── Submitting a request ───────────────────────────────────────────────────────────────
 
-/** The shopper sends the cart: today's prices are copied into the request, the cart is emptied. */
+/**
+ * The shopper sends the cart: today's prices are copied into the request, the cart is emptied.
+ * A direct cart (#6, decided again here with today's data) starts accepted with the usual deadline
+ * and the suggested payee card: the shopper pays at once, no staff confirmation.
+ */
 export async function submitRequest(customerId: string, address: string): Promise<Result<{ id: string }>> {
   const cartId = await currentCartId();
   const view = await getCartView();
@@ -245,28 +254,43 @@ export async function submitRequest(customerId: string, address: string): Promis
   const products = new Map((await getCartProducts(view.lines.map((l) => l.productId))).map((p) => [p.id, p]));
   const purchase = await getPurchasePrices(view.lines.map((l) => l.productId));
 
+  const direct = view.direct;
+  const rows = view.lines.map((l, i) => ({
+    productId: l.productId,
+    code: l.code,
+    name: l.name,
+    unit: l.unit,
+    warehouseId: products.get(l.productId)?.warehouseId ?? null,
+    quantity: l.quantity,
+    priceToman: l.shopPriceToman,
+    isUnavailable: false,
+    purchasePriceToman: purchase.get(l.productId) ?? null,
+    position: i,
+  }));
+  // A direct order is payable at once: its payee card is saved with it (same rule as at confirm).
+  const payee = direct ? defaultPayee(rows, await listWarehouses()) : null;
   const id = await db.transaction(async (tx) => {
     const now = new Date();
     const [req] = await tx
       .insert(requestsRequests)
-      .values({ customerId, address, note: view.note, createdAt: now, updatedAt: now })
+      .values({
+        customerId,
+        address,
+        note: view.note,
+        createdAt: now,
+        updatedAt: now,
+        ...(direct
+          ? {
+              status: "accepted" as const,
+              direct: true,
+              deadlineAt: deadlineFrom(null, now),
+              payeeCard: payee?.cardNumber ?? null,
+              payeeName: payee?.cardHolder ?? null,
+            }
+          : {}),
+      })
       .returning({ id: requestsRequests.id });
-    if (view.lines.length > 0) {
-      await tx.insert(requestsRows).values(
-        view.lines.map((l, i) => ({
-          requestId: req.id,
-          productId: l.productId,
-          code: l.code,
-          name: l.name,
-          unit: l.unit,
-          warehouseId: products.get(l.productId)?.warehouseId ?? null,
-          quantity: l.quantity,
-          priceToman: l.shopPriceToman,
-          purchasePriceToman: purchase.get(l.productId) ?? null,
-          position: i,
-        })),
-      );
-    }
+    if (rows.length > 0) await tx.insert(requestsRows).values(rows.map((r) => ({ ...r, requestId: req.id })));
     await tx.delete(requestsCartLines).where(eq(requestsCartLines.cartId, cartId));
     await tx.update(requestsCarts).set({ note: "", updatedAt: now }).where(eq(requestsCarts.id, cartId));
     return req.id;
@@ -287,6 +311,8 @@ export type RequestSummary = {
   rowCount: number;
   /** The shopper wrote a note (توضیحات) with the request. */
   hasNote: boolean;
+  /** Sent as «خرید مستقیم» (#6). */
+  direct: boolean;
   needsAttention: boolean;
   /** When staff first opened it since the shopper's last step; null = not opened. */
   staffSeenAt: Date | null;
@@ -325,6 +351,7 @@ async function summaries(
       createdAt: r.createdAt,
       rowCount: mine.length,
       hasNote: r.note.trim() !== "",
+      direct: r.direct,
       staffSeenAt: forStaff ? r.staffSeenAt : null,
       needsAttention: forStaff
         ? r.staffSeenAt === null || r.staffUnreadMessageAt !== null
@@ -366,6 +393,8 @@ export type RequestDetails = {
   rejectReason: string;
   deadlineAt: Date | null;
   createdAt: Date;
+  /** Sent as «خرید مستقیم» (#6). */
+  direct: boolean;
   rows: (typeof requestsRows.$inferSelect)[];
   messages: { id: string; body: string; fromShopper: boolean; createdAt: Date; photos: string[] }[];
   /** How many more photos the conversation may take (#11). */
@@ -431,6 +460,7 @@ async function loadRequest(where: SQL): Promise<RequestDetails | null> {
     rejectReason: r.rejectReason,
     deadlineAt: r.deadlineAt,
     createdAt: r.createdAt,
+    direct: r.direct,
     rows,
     messages: messages.map((m) => ({ ...m, photos: photosOf.get(m.id) ?? [] })),
     photosLeft: photosLeft(photos.length),
@@ -651,6 +681,7 @@ export async function staffAlertList(opts: { tab?: StaffTab; limit?: number } = 
       id: requestsRequests.id,
       number: requestsRequests.number,
       status: requestsRequests.status,
+      direct: requestsRequests.direct,
       customerId: requestsRequests.customerId,
       updatedAt: requestsRequests.updatedAt,
       staffSeenAt: requestsRequests.staffSeenAt,

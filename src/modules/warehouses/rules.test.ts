@@ -10,6 +10,7 @@ import {
   setInfoSchema,
   effectiveShopState,
   switchSchema,
+  directSchema,
 } from "./rules";
 
 describe("normalizeCardNumber", () => {
@@ -147,5 +148,17 @@ describe("switchSchema (#4)", () => {
   it("refuses anything else or no mode", () => {
     expect(switchSchema.safeParse({ id, mode: "off" }).success).toBe(false);
     expect(switchSchema.safeParse({ id }).success).toBe(false);
+  });
+});
+
+describe("directSchema (#6)", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  it("turns 1 / 0 into on / off", () => {
+    expect(directSchema.parse({ id, on: "1" }).on).toBe(true);
+    expect(directSchema.parse({ id, on: "0" }).on).toBe(false);
+  });
+  it("refuses a bad id with «انبار پیدا نشد», and anything else for on", () => {
+    expect(directSchema.safeParse({ id: "x", on: "1" }).error?.issues[0]?.message).toBe("انبار پیدا نشد");
+    expect(directSchema.safeParse({ id, on: "yes" }).success).toBe(false);
   });
 });

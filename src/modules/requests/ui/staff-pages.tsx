@@ -113,6 +113,7 @@ export async function RequestsTable({ searchParams }: { searchParams: SearchPara
                 </TableCell>
                 <TableCell>
                   <StatusBadge status={r.status} names={STAFF_STATUS_NAMES} />
+                  {r.direct && <DirectBadge />}
                 </TableCell>
                 <TableCell>
                   {r.hasNote && <Check className="size-5 text-green-700" aria-label="توضیحات دارد" />}
@@ -151,6 +152,7 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">درخواست {fa(r.number)}</h1>
         <StatusBadge status={r.status} names={STAFF_STATUS_NAMES} />
+        {r.direct && <DirectBadge />}
       </div>
       <section className="grid gap-1 rounded-xl border p-4 text-sm">
         <p>
@@ -244,7 +246,7 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
 
       <StaffPayment r={r} cards={r.warehouseCards} />
 
-      {r.history.length > 0 && (
+      {(r.history.length > 0 || r.direct) && (
         <section className="flex flex-col gap-1">
           <h2 className="text-lg font-bold">تاریخچه</h2>
           <ul className="text-muted-foreground flex flex-col gap-0.5 text-sm">
@@ -253,6 +255,12 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
                 {faDateTime(h.at)} — <span className="text-foreground font-medium">{h.name}</span>: {HISTORY_LABELS[h.kind]}
               </li>
             ))}
+            {/* The oldest line: a direct purchase was accepted by the site itself, not by a person. */}
+            {r.direct && (
+              <li>
+                {faDateTime(r.createdAt)} — <span className="text-foreground font-medium">تأیید خودکار (خرید مستقیم)</span>
+              </li>
+            )}
           </ul>
         </section>
       )}
@@ -269,4 +277,8 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
       </Messages>
     </div>
   );
+}
+/** «خرید مستقیم» (#6): the request skipped staff confirmation. */
+function DirectBadge() {
+  return <span className="ms-1 rounded-md bg-green-100 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-green-800">خرید مستقیم</span>;
 }

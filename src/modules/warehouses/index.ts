@@ -12,3 +12,5 @@ export type { Warehouse } from "./schema";
 // Switch a warehouse off (#4): catalog's shop reads hide its goods or mark them «ناموجود».
 export { getWarehouseOffModes } from "./service";
 export { effectiveShopState, type OffMode } from "./rules";
+// «خرید مستقیم» (#6): requests decide whether a cart skips staff confirmation.
+export { getDirectWarehouseIds } from "./service";
