@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  offWarehouseLists,
   buildSearchText,
   categoryBulkSchema,
   categoryCounts,
@@ -1018,5 +1019,19 @@ describe("words with punctuation (#33)", () => {
   });
   it("a word typed with punctuation still guesses", () => {
     expect(guessCategory("لنت ترمز جلو", [{ word: "لنت-ترمز", categoryId: "pads" }])).toBe("pads");
+  });
+});
+
+describe("offWarehouseLists (#4)", () => {
+  it("puts each switched-off warehouse in its mode's list", () => {
+    const modes = new Map<string, "hidden" | "unavailable">([
+      ["a", "hidden"],
+      ["b", "unavailable"],
+      ["c", "hidden"],
+    ]);
+    expect(offWarehouseLists(modes)).toEqual({ hidden: ["a", "c"], unavailable: ["b"] });
+  });
+  it("no warehouse off → both lists empty (the shop reads are as before)", () => {
+    expect(offWarehouseLists(new Map())).toEqual({ hidden: [], unavailable: [] });
   });
 });

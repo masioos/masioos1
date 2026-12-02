@@ -1,7 +1,7 @@
 import "server-only";
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { moveInOrder, type NewWarehouse } from "./rules";
+import { moveInOrder, type NewWarehouse, type OffMode } from "./rules";
 import { warehouses } from "./schema";
 
 // Server-side use cases of the warehouses module. Only this module touches its tables.
@@ -76,4 +76,19 @@ export async function getWarehouseProfits(ids: readonly string[]): Promise<Map<s
     .from(warehouses)
     .where(inArray(warehouses.id, [...new Set(ids)]));
   return new Map(rows.map((r) => [r.id, r.profitBp]));
+}
+
+/** «خاموش کردن انبار» with a mode, or null = «روشن کردن انبار» (#4). Goods are not touched. */
+export async function setWarehouseOffMode(id: string, offMode: OffMode | null): Promise<boolean> {
+  const rows = await db.update(warehouses).set({ offMode }).where(eq(warehouses.id, id)).returning({ id: warehouses.id });
+  return rows.length > 0;
+}
+
+/** The warehouses that are off, with their mode (the shop reads apply it, #4). Few rows. */
+export async function getWarehouseOffModes(): Promise<Map<string, OffMode>> {
+  const rows = await db
+    .select({ id: warehouses.id, offMode: warehouses.offMode })
+    .from(warehouses)
+    .where(isNotNull(warehouses.offMode));
+  return new Map(rows.flatMap((r) => (r.offMode ? [[r.id, r.offMode] as const] : [])));
 }

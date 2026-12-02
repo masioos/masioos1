@@ -1147,3 +1147,18 @@ export function reguessChanges(
   }
   return out;
 }
+
+/**
+ * Switched-off warehouses (#4) split for the shop's SQL: goods of `hidden` ones leave the shop,
+ * goods of `unavailable` ones show «ناموجود». Must match warehouses' `effectiveShopState`.
+ */
+export function offWarehouseLists(modes: ReadonlyMap<string, "hidden" | "unavailable">): {
+  hidden: string[];
+  unavailable: string[];
+} {
+  const all = [...modes];
+  return {
+    hidden: all.filter(([, m]) => m === "hidden").map(([id]) => id),
+    unavailable: all.filter(([, m]) => m === "unavailable").map(([id]) => id),
+  };
+}

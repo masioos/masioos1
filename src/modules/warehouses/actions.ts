@@ -1,8 +1,16 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { codePrefixSchema, moveSchema, newWarehouseSchema, setCardSchema, setInfoSchema, setProfitSchema } from "./rules";
-import { createWarehouse, moveWarehouse, setWarehouseCard, setWarehouseCodePrefix, setWarehouseInfo, setWarehouseProfit } from "./service";
+import { codePrefixSchema, moveSchema, newWarehouseSchema, setCardSchema, setInfoSchema, setProfitSchema, switchSchema } from "./rules";
+import {
+  createWarehouse,
+  moveWarehouse,
+  setWarehouseCard,
+  setWarehouseCodePrefix,
+  setWarehouseInfo,
+  setWarehouseOffMode,
+  setWarehouseProfit,
+} from "./service";
 import { requireManager } from "@/modules/staff";
 
 export type CreateWarehouseState = { error?: string; ok?: boolean; made?: number };
@@ -64,4 +72,17 @@ export async function moveWarehouseAction(formData: FormData): Promise<void> {
   if (!parsed.success) return;
   await moveWarehouse(parsed.data.id, parsed.data.direction);
   revalidatePath("/admin/warehouses");
+}
+
+/** «خاموش کردن انبار» (hidden / unavailable) or «روشن کردن انبار» (#4). Manager only. */
+export async function switchWarehouseAction(formData: FormData): Promise<{ error?: string }> {
+  await requireManager();
+  const parsed = switchSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+  if (!(await setWarehouseOffMode(parsed.data.id, parsed.data.mode === "on" ? null : parsed.data.mode))) {
+    return { error: "انبار پیدا نشد" };
+  }
+  // The shop shows, hides or marks all this warehouse's goods at once.
+  revalidatePath("/", "layout");
+  return {};
 }

@@ -9,3 +9,6 @@ export { getWarehouseProfits, listWarehouses } from "./service";
 // The import of a price list (#3, catalog) sets a missing warehouse code typed in its preview.
 export { setWarehouseCodePrefix } from "./service";
 export type { Warehouse } from "./schema";
+// Switch a warehouse off (#4): catalog's shop reads hide its goods or mark them «ناموجود».
+export { getWarehouseOffModes } from "./service";
+export { effectiveShopState, type OffMode } from "./rules";

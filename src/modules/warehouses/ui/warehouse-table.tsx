@@ -27,7 +27,7 @@ export async function WarehouseTable({ searchParams }: { searchParams: SearchPar
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-24">پنل</TableHead>
+              <TableHead className="w-24">پنل / خاموش</TableHead>
               <TableHead>
                 <span className="grid grid-cols-[1fr_1fr_15rem_9rem_5rem_6rem] gap-2">
                   <span>نام انبار</span>
@@ -57,6 +57,7 @@ export async function WarehouseTable({ searchParams }: { searchParams: SearchPar
                   profit: formatProfitPercent(w.profitBp),
                   codePrefix: w.codePrefix ?? "",
                   isIsaco: w.id === isacoId,
+                  offMode: w.offMode,
                 }}
               />
             ))}

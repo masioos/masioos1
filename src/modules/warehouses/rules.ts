@@ -90,3 +90,33 @@ export const setProfitSchema = z.object({
   id: z.uuid(),
   profitBp: profitPercentSchema,
 });
+
+// ── Switch a warehouse off / on (#4) ──────────────────────────────────────────────────
+
+export type OffMode = "hidden" | "unavailable";
+
+/** The two choices when switching off, in the manager's words. */
+export const OFF_MODES: readonly { value: OffMode; label: string }[] = [
+  { value: "hidden", label: "کالاها در سایت نمایش داده نشود" },
+  { value: "unavailable", label: "کالاها برچسب ناموجود بگیرند" },
+];
+
+/** «خاموش کردن انبار» with a mode, or «روشن کردن انبار» (`on`). */
+export const switchSchema = z.object({
+  id: z.uuid("انبار پیدا نشد"),
+  mode: z.enum(["hidden", "unavailable", "on"], "یکی از دو حالت را انتخاب کنید"),
+});
+
+/**
+ * What a shopper gets of one good: the good's own flags, then its warehouse's switch on top.
+ * The switch only adds; it never makes a hidden or «ناموجود» good show or sell.
+ */
+export function effectiveShopState(
+  good: { isActive: boolean; isUnavailable: boolean },
+  offMode: OffMode | null | undefined,
+): { isActive: boolean; isUnavailable: boolean } {
+  return {
+    isActive: good.isActive && offMode !== "hidden",
+    isUnavailable: good.isUnavailable || offMode === "unavailable",
+  };
+}

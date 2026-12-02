@@ -6,6 +6,8 @@ import { CardInput } from "@/components/card-input";
 import { Input } from "@/components/ui/input";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { moveWarehouseAction, saveWarehouseAction } from "../actions";
+import type { OffMode } from "../rules";
+import { WarehouseSwitch } from "./warehouse-switch";
 
 type Part = "info" | "card" | "profit" | "prefix";
 
@@ -22,7 +24,7 @@ export function WarehouseRow({
 }: {
   first: boolean;
   last: boolean;
-  w: { id: string; name: string; ownerName: string; cardNumber: string; cardHolder: string; profit: string; codePrefix: string; isIsaco: boolean };
+  w: { id: string; name: string; ownerName: string; cardNumber: string; cardHolder: string; profit: string; codePrefix: string; isIsaco: boolean; offMode: OffMode | null };
   selected: boolean;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -83,7 +85,7 @@ export function WarehouseRow({
   };
 
   return (
-    <TableRow className={selected ? "bg-blue-50" : ""}>
+    <TableRow className={selected ? "bg-blue-50" : w.offMode ? "bg-red-50/40" : ""}>
       <TableCell className="align-top">
         <Link
           href={selected ? "/admin/warehouses" : `/admin/warehouses?w=${w.id}#panel`}
@@ -93,6 +95,7 @@ export function WarehouseRow({
         >
           {selected ? "▼" : "◀"} {w.isIsaco ? "ایساکو" : "پنل"}
         </Link>
+        <WarehouseSwitch id={w.id} name={w.name} offMode={w.offMode} />
       </TableCell>
       <TableCell className="p-0">
         <form
