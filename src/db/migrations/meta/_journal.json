@@ -253,6 +253,13 @@
       "when": 1796205598351,
       "tag": "0035_warehouse_off_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796210159656,
+      "tag": "0036_message_photos",
+      "breakpoints": true
     }
   ]
 }

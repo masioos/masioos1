@@ -188,6 +188,25 @@ export const requestsMessages = pgTable("requests_messages", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
+/** Photos sent with a message (#11): at most 4 per request, shopper and staff together. Files in UPLOAD_DIR/message-photos. */
+export const requestsMessagePhotos = pgTable(
+  "requests_message_photos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => requestsMessages.id, { onDelete: "cascade" }),
+    // The request too: the per-request count and the check of who may see a photo.
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => requestsRequests.id, { onDelete: "cascade" }),
+    fileName: text("file_name").notNull().unique(),
+    position: integer("position").notNull().default(0),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("requests_message_photos_request_idx").on(t.requestId)],
+);
+
 /**
  * «تاریخچه» under an invoice: who confirmed, rejected, reopened or edited it, and when.
  * Edits collapse into one line per person per request (the unique index); its time moves forward.

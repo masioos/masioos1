@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { cardHolderSchema, cardNumberSchema } from "@/lib/card";
 import { isSafePhotoName } from "@/lib/image";
+import { groupFa } from "@/lib/money";
 
 // Pure rules of the requests module: no DB, no React. Tests live next to this file.
 
@@ -367,10 +368,14 @@ export const invoiceDiscountSchema = z
 
 export const requestIdSchema = z.object({ requestId: z.uuid() });
 
-export const messageSchema = z.object({
-  requestId: z.uuid(),
-  message: z.string().trim().min(1, "متن پیام را بنویسید").max(2000, "پیام خیلی بلند است"),
-});
+/** A message: text, or photos only (#11) — `hasPhotos` is set by the server from the files. */
+export const messageSchema = z
+  .object({
+    requestId: z.uuid(),
+    message: z.string().trim().max(2000, "پیام خیلی بلند است"),
+    hasPhotos: z.boolean().default(false),
+  })
+  .refine((v) => v.message.length > 0 || v.hasPhotos, { message: "متن پیام را بنویسید", path: ["message"] });
 
 /** Reject uses the same box as messages: what staff wrote there is the reason. */
 export const rejectSchema = z.object({
@@ -735,4 +740,41 @@ export function alertRow(r: {
     message: r.unreadAt ? messagePreview(r.lastShopperMessage ?? "") : null,
     at: new Date(Math.max(...times.map((t) => t.getTime()))),
   };
+}
+
+// ── Photos in messages (#11) ──────────────────────────────────────────────────────────
+
+/** One request's whole conversation, shopper and staff together. */
+export const MAX_MESSAGE_PHOTOS = 4;
+/** Each photo as picked; the browser makes it smaller before sending. */
+export const MAX_MESSAGE_PHOTO_BYTES = 10 * 1024 * 1024;
+export const PHOTO_LIMIT_TEXT = "سقف ۴ عکس این درخواست پر شده؛ فقط متن بفرستید";
+
+/** How many more photos this request may take. */
+export function photosLeft(used: number): number {
+  return Math.max(0, MAX_MESSAGE_PHOTOS - used);
+}
+
+/** `count` new photos on a request that already has `used`: ok, or why not. */
+export function checkMessagePhotos(count: number, used: number): { ok: true } | { ok: false; error: string } {
+  const left = photosLeft(used);
+  if (count <= left) return { ok: true };
+  return { ok: false, error: left === 0 ? PHOTO_LIMIT_TEXT : `فقط ${groupFa(left)} عکس دیگر می‌شود فرستاد` };
+}
+
+
+/** The size a photo is drawn at before sending: the longest side at most `max`, shape kept. */
+export function shrinkSize(width: number, height: number, max = 1600): { width: number; height: number } {
+  const longest = Math.max(width, height);
+  if (longest <= max) return { width, height };
+  const k = max / longest;
+  return { width: Math.round(width * k), height: Math.round(height * k) };
+}
+
+/**
+ * A shop message the shopper has seen: they opened the request (`customerSeenAt`) at or after it
+ * was sent. Shown to staff as ✓✓.
+ */
+export function seenByShopper(sentAt: Date, customerSeenAt: Date | null): boolean {
+  return customerSeenAt !== null && customerSeenAt.getTime() >= sentAt.getTime();
 }
