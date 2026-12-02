@@ -246,6 +246,13 @@
       "when": 1796053410261,
       "tag": "0034_category_words_more",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796205598351,
+      "tag": "0035_warehouse_off_mode",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,8 @@ import {
   moveInOrder,
   profitPercentSchema,
   setInfoSchema,
+  effectiveShopState,
+  switchSchema,
 } from "./rules";
 
 describe("normalizeCardNumber", () => {
@@ -109,5 +111,41 @@ describe("codePrefixSchema", () => {
     expect(codePrefixSchema.safeParse({ id, codePrefix: "RF1" }).success).toBe(false);
     expect(codePrefixSchema.safeParse({ id, codePrefix: "رف" }).success).toBe(false);
     expect(codePrefixSchema.safeParse({ id, codePrefix: "ABCDEF" }).success).toBe(false);
+  });
+});
+
+describe("effectiveShopState (#4)", () => {
+  const good = { isActive: true, isUnavailable: false };
+  it("hidden: an active good is not shown; its «ناموجود» stays as it was", () => {
+    expect(effectiveShopState(good, "hidden")).toEqual({ isActive: false, isUnavailable: false });
+    expect(effectiveShopState({ isActive: true, isUnavailable: true }, "hidden")).toEqual({
+      isActive: false,
+      isUnavailable: true,
+    });
+  });
+  it("unavailable: the good is shown with «ناموجود»", () => {
+    expect(effectiveShopState(good, "unavailable")).toEqual({ isActive: true, isUnavailable: true });
+  });
+  it("unavailable: an inactive good stays hidden", () => {
+    expect(effectiveShopState({ isActive: false, isUnavailable: false }, "unavailable").isActive).toBe(false);
+  });
+  it("on: the good's own flags win (inactive, or «ناموجود» by hand or sheet, stay so)", () => {
+    expect(effectiveShopState(good, null)).toEqual(good);
+    expect(effectiveShopState({ isActive: false, isUnavailable: true }, null)).toEqual({
+      isActive: false,
+      isUnavailable: true,
+    });
+    expect(effectiveShopState(good, undefined)).toEqual(good);
+  });
+});
+
+describe("switchSchema (#4)", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  it("takes hidden, unavailable and on", () => {
+    for (const mode of ["hidden", "unavailable", "on"]) expect(switchSchema.safeParse({ id, mode }).success).toBe(true);
+  });
+  it("refuses anything else or no mode", () => {
+    expect(switchSchema.safeParse({ id, mode: "off" }).success).toBe(false);
+    expect(switchSchema.safeParse({ id }).success).toBe(false);
   });
 });

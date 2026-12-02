@@ -17,6 +17,9 @@ export const warehouses = pgTable("warehouses", {
   // Not used any more: the ISACO warehouse's stock sheet changes only stock, others stock and
   // price (catalog's `sheetModeFor`). Kept so no data is dropped; remove with a migration later.
   sheetMode: text("sheet_mode", { enum: ["stock_and_price", "stock_only"] }).notNull().default("stock_and_price"),
+  // Switched off by the manager (#4): its goods are hidden in the shop, or shown «ناموجود».
+  // null = on. The goods' own flags are never changed, so switching on restores them as they were.
+  offMode: text("off_mode", { enum: ["hidden", "unavailable"] }),
   // Place in the warehouses list (0 = first); the manager moves rows with ▲ ▼.
   position: integer("position").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

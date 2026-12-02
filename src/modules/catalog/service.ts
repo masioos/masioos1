@@ -2,13 +2,20 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import { env } from "@/env";
 import { getIsacoWarehouseId, setIsacoWarehouseId } from "@/modules/settings";
 import { getStaffNames } from "@/modules/staff";
-import { getWarehouseProfits, listWarehouses, setWarehouseCodePrefix } from "@/modules/warehouses";
 import {
+  effectiveShopState,
+  getWarehouseOffModes,
+  getWarehouseProfits,
+  listWarehouses,
+  setWarehouseCodePrefix,
+} from "@/modules/warehouses";
+import {
+  offWarehouseLists,
   buildSearchText,
   detectImageType,
   isSafePhotoName,
@@ -875,9 +882,27 @@ async function toShop(rows: ShopRow[]): Promise<ShopProduct[]> {
   }));
 }
 
-function shopQuery() {
+/**
+ * Warehouses switched off (#4), as SQL for the shop reads: `visible` replaces «active only» (a
+ * hidden warehouse's goods leave the shop), `unavailable` replaces the good's own «ناموجود»
+ * (an «ناموجود» warehouse adds it). The goods' own flags are never written.
+ */
+async function shopSwitch(): Promise<{ visible: SQL; unavailable: SQL<boolean> }> {
+  // Same rule as warehouses' `effectiveShopState` (used by the cart), written as SQL.
+  const { hidden, unavailable } = offWarehouseLists(await getWarehouseOffModes());
+  const active = eq(catalogProducts.isActive, true);
+  return {
+    visible: hidden.length > 0 ? and(active, notInArray(catalogProducts.warehouseId, hidden))! : active,
+    unavailable: (unavailable.length > 0
+      ? sql<boolean>`(${catalogProducts.isUnavailable} or ${inArray(catalogProducts.warehouseId, unavailable)})`
+      : sql<boolean>`${catalogProducts.isUnavailable}`
+    ).mapWith(Boolean),
+  };
+}
+
+function shopQuery(unavailable: SQL<boolean>) {
   return db
-    .select(shopColumns)
+    .select({ ...shopColumns, isUnavailable: unavailable })
     .from(catalogProducts)
     .leftJoin(catalogBrands, eq(catalogBrands.id, catalogProducts.brandId))
     .leftJoin(catalogCountries, eq(catalogCountries.id, catalogProducts.countryId));
@@ -895,7 +920,8 @@ export type ShopSearch = {
 };
 
 export async function searchProducts(s: ShopSearch): Promise<{ items: ShopProduct[]; total: number }> {
-  const where: SQL[] = [eq(catalogProducts.isActive, true)];
+  const off = await shopSwitch();
+  const where: SQL[] = [off.visible];
   for (const w of searchWords(s.q ?? "")) where.push(ilike(catalogProducts.searchText, likeContains(w)));
   if (s.carId) {
     const ids = carMatchIds(await listCarNodes(), s.carId);
@@ -922,9 +948,9 @@ export async function searchProducts(s: ShopSearch): Promise<{ items: ShopProduc
   const cond = and(...where);
 
   const [rows, [{ total }]] = await Promise.all([
-    shopQuery()
+    shopQuery(off.unavailable)
       .where(cond)
-      .orderBy(asc(catalogProducts.isUnavailable), asc(catalogProducts.name))
+      .orderBy(asc(off.unavailable), asc(catalogProducts.name))
       .limit(s.pageSize)
       .offset((s.page - 1) * s.pageSize),
     db.select({ total: count() }).from(catalogProducts).where(cond),
@@ -941,10 +967,10 @@ export type ShopProductDetails = ShopProduct & {
   photos: string[];
 };
 
-/** The product page. Inactive or missing → null (the page shows "not found"). */
+/** The product page. Inactive, of a hidden warehouse (#4) or missing → null (the page shows "not found"). */
 export async function getProductByCode(code: string): Promise<ShopProductDetails | null> {
-  const [row] = await shopQuery()
-    .where(and(eq(catalogProducts.code, code), eq(catalogProducts.isActive, true)));
+  const off = await shopSwitch();
+  const [row] = await shopQuery(off.unavailable).where(and(eq(catalogProducts.code, code), off.visible));
   if (!row) return null;
   const [details] = await db
     .select({
@@ -975,11 +1001,12 @@ export async function getProductByCode(code: string): Promise<ShopProductDetails
 /** «مدل‌های دیگر این قطعه»: the other active products of the same part group. */
 export async function listOtherModels(productId: string, partGroupId: string | null): Promise<ShopProduct[]> {
   if (!partGroupId) return [];
-  const rows = await shopQuery()
+  const off = await shopSwitch();
+  const rows = await shopQuery(off.unavailable)
     .where(
       and(
         eq(catalogProducts.partGroupId, partGroupId),
-        eq(catalogProducts.isActive, true),
+        off.visible,
         ne(catalogProducts.id, productId),
       ),
     )
@@ -1051,8 +1078,18 @@ export type CartProduct = {
   warehouseId: string;
 };
 
-/** Today's state of the given products, with the shop price (never the purchase price). */
+/**
+ * Today's state of the given products for a shopper's cart, with the shop price (never the purchase
+ * price). A switched-off warehouse (#4) makes its goods inactive or «ناموجود» here, so the cart
+ * blocks them.
+ */
 export async function getCartProducts(ids: readonly string[]): Promise<CartProduct[]> {
+  const [rows, modes] = await Promise.all([productStates(ids), getWarehouseOffModes()]);
+  return rows.map((p) => ({ ...p, ...effectiveShopState(p, modes.get(p.warehouseId)) }));
+}
+
+/** The goods' own state and shop price, without the warehouse switch (staff reads). */
+async function productStates(ids: readonly string[]): Promise<CartProduct[]> {
   if (ids.length === 0) return [];
   const rows = await db
     .select({
@@ -1081,7 +1118,8 @@ export async function getProductForStaff(code: string): Promise<CartProduct | nu
     .from(catalogProducts)
     .where(eq(catalogProducts.code, normalizeCode(code)));
   if (!row) return null;
-  const [p] = await getCartProducts([row.id]);
+  // The goods' own flags: a switched-off warehouse (#4) does not stop staff.
+  const [p] = await productStates([row.id]);
   return p ?? null;
 }
 

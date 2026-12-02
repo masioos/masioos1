@@ -115,6 +115,10 @@ Price lists per warehouse (#3), ISACO robot (#22), Torob (#7). No delete of prod
 - Guess words: table `catalog_category_words` (word → sub-category), loaded from
   `data/categories.json` by `scripts/categories-seed-sql.mjs` (migrations 0033, 0034).
   `guessCategory` in `rules.ts`: the word found earliest in the name wins, then the longest.
+- Warehouse switched off (#4): the shop reads (`searchProducts`, `getProductByCode`,
+  `listOtherModels`) use `shopSwitch()` instead of «active only» and the good's own «ناموجود»;
+  `getCartProducts` applies `effectiveShopState`, so the cart blocks those goods. Staff reads
+  (`getProductForStaff`, admin tables) and imports use the goods' own flags.
 - `guessPendingCategories` guesses every product with a null state. It runs at the end of each
   stock-sheet / price-list import and each time «دسته‌بندی» opens (all old goods on the first visit).
   It never touches `confirmed`.

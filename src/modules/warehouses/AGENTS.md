@@ -22,6 +22,10 @@ Depends on `settings` (`getIsacoWarehouseId`, to title the ISACO row's button «
 Order: `position` (▲ ▼ at the end of each row, `moveWarehouse`; a new warehouse goes last).
 `sheet_mode` is no longer used (catalog's `sheetModeFor`: ISACO warehouse → only stock); the column
 stays until a migration removes it.
+Switch off / on (#4): `off_mode` null = on, `hidden` or `unavailable` = off. Only the manager
+(`switchWarehouseAction`, `ui/warehouse-switch.tsx` under the panel button; it asks the mode).
+It never writes a good's flags: catalog's shop reads and the cart apply it on read
+(`getWarehouseOffModes`, `effectiveShopState`), so switching on restores every good as it was.
 | `actions.ts`          | server actions for forms                                |
 | `ui/`                 | React components                                        |
 
