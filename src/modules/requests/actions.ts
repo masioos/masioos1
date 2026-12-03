@@ -15,6 +15,7 @@ import {
   deliverySchema,
   shippingCodeSchema,
   addRowSchema,
+  changeSupplierSchema,
   confirmSchema,
   invoiceDiscountSchema,
   messageSchema,
@@ -26,6 +27,7 @@ import {
 import {
   acceptRequest,
   addRow,
+  changeRowSupplier,
   addToCart,
   cancelRequest,
   confirmRequest,
@@ -213,6 +215,16 @@ export async function addRowAction(prev: FormState, formData: FormData): Promise
   if (!parsed.success) return fail(prev, first(parsed.error));
   const { requestId, ...v } = parsed.data;
   return staffStep(prev, (by) => addRow(by.id, requestId, v));
+}
+
+/** «عوض کردن تأمین‌کننده» (#43): staff who may see accounting. */
+export async function changeSupplierAction(prev: FormState, formData: FormData): Promise<FormState> {
+  const parsed = changeSupplierSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return fail(prev, first(parsed.error));
+  const { requestId, ...v } = parsed.data;
+  return staffStep(prev, (by) =>
+    canSee(by, "accounting") ? changeRowSupplier(by.id, requestId, v) : Promise.resolve({ ok: false as const, error: "اجازه‌ی حسابداری ندارید" }),
+  );
 }
 
 export async function invoiceDiscountAction(prev: FormState, formData: FormData): Promise<FormState> {

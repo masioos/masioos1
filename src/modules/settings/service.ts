@@ -52,3 +52,20 @@ export async function setIsacoWarehouseId(warehouseId: string) {
     .values({ key: ISACO_WAREHOUSE, value: warehouseId })
     .onConflictDoUpdate({ target: settings.key, set: { value: warehouseId, updatedAt: new Date() } });
 }
+
+const ACCOUNTING_START = "accounting_start";
+
+/** «تاریخ شروع حسابداری» (#43): accounting counts nothing before it. Null = everything counts. */
+export async function getAccountingStart(): Promise<Date | null> {
+  const [row] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, ACCOUNTING_START));
+  const d = row?.value ? new Date(row.value) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
+export async function setAccountingStart(start: Date | null) {
+  const value = start ? start.toISOString() : "";
+  await db
+    .insert(settings)
+    .values({ key: ACCOUNTING_START, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+}

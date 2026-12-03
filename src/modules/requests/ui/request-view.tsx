@@ -49,6 +49,8 @@ export function RowsTable({
   total,
   hasUnpriced,
   warehouseNames,
+  supplierNames,
+  unknownCostRowIds,
   subtotal,
   discount,
   discountKind,
@@ -57,6 +59,10 @@ export function RowsTable({
   staffView = false,
 }: Pick<RequestDetails, "rows" | "total" | "hasUnpriced" | "subtotal" | "discount" | "discountKind" | "discountValue"> & {
   warehouseNames?: Record<string, string>;
+  /** Staff: who really supplies each row (by row id), shown in place of the warehouse. */
+  supplierNames?: Record<string, string>;
+  /** Staff: rows counted as 0 in accounting, flagged «قیمت خرید نامعلوم». */
+  unknownCostRowIds?: readonly string[];
   /** Staff only: adds the «پرافیت» column and its total. */
   profit?: { total: number; incomplete: boolean };
   /** Staff pages: adds «جمع تعداد» under the quantity column. */
@@ -72,7 +78,7 @@ export function RowsTable({
           <TableRow>
             <TableHead className="w-12 text-center">ردیف</TableHead>
             <TableHead>کالا</TableHead>
-            {warehouseNames && <TableHead>انبار</TableHead>}
+            {warehouseNames && <TableHead>{supplierNames ? "تأمین‌کننده" : "انبار"}</TableHead>}
             <TableHead>تعداد</TableHead>
             <TableHead>قیمت واحد</TableHead>
             {hasDiscount && <TableHead>تخفیف</TableHead>}
@@ -92,8 +98,11 @@ export function RowsTable({
                   </span>
                 )}
                 {r.isUnavailable && <span className="text-destructive ms-2 text-xs no-underline">ناموجود</span>}
+                {unknownCostRowIds?.includes(r.id) && <span className="ms-2 rounded bg-red-100 px-1 text-xs text-red-800">قیمت خرید نامعلوم</span>}
               </TableCell>
-              {warehouseNames && <TableCell>{r.warehouseId ? warehouseNames[r.warehouseId] : "—"}</TableCell>}
+              {warehouseNames && (
+                <TableCell>{supplierNames?.[r.id] || (r.warehouseId ? warehouseNames[r.warehouseId] : "") || "—"}</TableCell>
+              )}
               <TableCell>
                 {fa(r.quantity)} {UNIT_NAMES[r.unit]}
               </TableCell>

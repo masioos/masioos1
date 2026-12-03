@@ -158,7 +158,7 @@ export function SellerRowActions({ staffId, fullName, mobile }: { staffId: strin
   );
 }
 
-/** A tick that saves at once (active / purchase price / profit). */
+/** A tick that saves at once (active / purchase price / profit / accounting). */
 export function SwitchBox({
   staffId,
   which,
@@ -166,7 +166,7 @@ export function SwitchBox({
   label,
 }: {
   staffId: string;
-  which: "active" | "purchasePrice" | "profit";
+  which: "active" | "purchasePrice" | "profit" | "accounting";
   on: boolean;
   label: string;
 }) {

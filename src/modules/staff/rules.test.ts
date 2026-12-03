@@ -15,8 +15,8 @@ import {
   switchSchema,
 } from "./rules";
 
-const manager = { role: "manager", canSeePurchasePrice: false, canSeeProfit: false } as const;
-const seller = { role: "seller", canSeePurchasePrice: false, canSeeProfit: false } as const;
+const manager = { role: "manager", canSeePurchasePrice: false, canSeeProfit: false, canSeeAccounting: false } as const;
+const seller = { role: "seller", canSeePurchasePrice: false, canSeeProfit: false, canSeeAccounting: false } as const;
 
 describe("permissions", () => {
   it("the manager always sees purchase price and profit", () => {
@@ -32,6 +32,12 @@ describe("permissions", () => {
     const priceOnly = { ...seller, canSeePurchasePrice: true };
     expect(canSee(priceOnly, "purchasePrice")).toBe(true);
     expect(canSee(priceOnly, "profit")).toBe(false);
+  });
+  it("«حسابداری» (#43): the manager always, a seller only with its switch", () => {
+    expect(canSee(manager, "accounting")).toBe(true);
+    expect(canSee(seller, "accounting")).toBe(false);
+    expect(canSee({ ...seller, canSeeProfit: true }, "accounting")).toBe(false);
+    expect(canSee({ ...seller, canSeeAccounting: true }, "accounting")).toBe(true);
   });
   it("only the manager manages staff, settings, warehouses and products", () => {
     for (const a of ["manageStaff", "settings", "warehouses", "editProducts"] as const) {

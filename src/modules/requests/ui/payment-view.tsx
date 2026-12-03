@@ -8,6 +8,7 @@ import {
   canDo,
   DELIVERY_NAMES,
   gatewayAmount,
+  needsRefundSupplier,
   needsTrackingCode,
   PAY_ON_DELIVERY_NOTE,
   paymentDayOptions,
@@ -204,12 +205,15 @@ export async function ShopperPayment({ r }: { r: OrderInfo }) {
 export function StaffPayment({
   r,
   cards,
+  suppliers,
 }: {
   r: Omit<OrderInfo, "payments" | "refunds"> & {
     payments: (PaymentView & { decidedByName: string })[];
     refunds: (RefundView & { createdByName: string })[];
   };
   cards: { id: string; name: string; cardNumber: string; cardHolder: string }[];
+  /** #43: whose good a partial refund is for (this order's suppliers). */
+  suppliers: { id: string; name: string }[];
 }) {
   const payeeOpen = canDo("setPayee", r.status) && beforePayment(r);
   const afterAccept = !["awaiting", "confirmed", "cancelled", "rejected", "declined"].includes(r.status);
@@ -259,6 +263,11 @@ export function StaffPayment({
                   <div className="mt-2">
                     <DoneButton label="پرداخت تأیید شد" />
                   </div>
+                )}
+                {p.verdict === "confirmed" && !cards.some((c) => c.cardNumber === p.payeeCard) && (
+                  <p className="mt-2 w-fit rounded-md bg-amber-100 px-3 py-1.5 text-amber-900">
+                    کارت ناشناس: این کارت مال هیچ انباری نیست؛ این پول در حساب هیچ انباری نیامد.
+                  </p>
                 )}
                 {p.verdict === "not_found" && (
                   <p className="mt-2 w-fit rounded-md border border-red-300 bg-red-100 px-3 py-1.5 text-red-900">
@@ -312,7 +321,13 @@ export function StaffPayment({
             {toman(refundLeft)}
           </p>
           <Refunds refunds={r.refunds} staff />
-          {canDo("addRefund", r.status) && refundLeft > 0 && <RefundForm requestId={r.id} left={refundLeft} open={r.status === "refunded"} />}
+          {canDo("addRefund", r.status) && refundLeft > 0 && <RefundForm
+              requestId={r.id}
+              left={refundLeft}
+              open={r.status === "refunded"}
+              // An order whose rows have no supplier at all (e.g. old free rows): nothing to pick, no cut.
+              suppliers={needsRefundSupplier(r.status) && suppliers.length > 0 ? suppliers : null}
+            />}
         </div>
       )}
     </section>

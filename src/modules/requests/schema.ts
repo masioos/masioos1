@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, index, integer, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { accountingCounterparties } from "@/modules/accounting/schema";
 import { catalogProducts } from "@/modules/catalog/schema";
 import { customers } from "@/modules/customers/schema";
 import { staffUsers } from "@/modules/staff/schema";
@@ -67,6 +68,8 @@ export const historyKinds = [
   "shipped",
   "refunded",
   "refund_paid",
+  // «عوض کردن تأمین‌کننده» on a paid order's row (#43).
+  "supplier_change",
 ] as const;
 
 export const requestsRequests = pgTable("requests_requests", {
@@ -103,6 +106,8 @@ export const requestsRequests = pgTable("requests_requests", {
   payeeName: text("payee_name"),
   // The first payment form. Once set, the deadline no longer applies (rules.effectiveStatus).
   paymentFormAt: ts("payment_form_at"),
+  // When the order first became paid (#43): its accounting lines are dated with it.
+  paidAt: ts("paid_at"),
   deliveryMethod: text("delivery_method", { enum: deliveryMethods }),
   shippingCode: text("shipping_code").notNull().default(""),
   refundReason: text("refund_reason").notNull().default(""),
@@ -148,6 +153,8 @@ export const requestsRefunds = pgTable("requests_refunds", {
   tracking: text("tracking").notNull(),
   // "<uuid>.<jpg|png|webp>" under UPLOAD_DIR/receipts. Seen by staff and by this request's shopper.
   receiptFile: text("receipt_file"),
+  // A partial refund: whose good the money was for (#43). Null for a refund of a cancelled order.
+  counterpartyId: uuid("counterparty_id").references(() => accountingCounterparties.id),
   createdBy: uuid("created_by")
     .notNull()
     .references(() => staffUsers.id),
@@ -165,6 +172,8 @@ export const requestsRows = pgTable("requests_rows", {
   name: text("name").notNull(),
   unit: text("unit", { enum: ["piece", "pair"] }).notNull().default("piece"),
   warehouseId: uuid("warehouse_id").references(() => warehouses.id),
+  // Who supplies a free row, or a row after «عوض کردن تأمین‌کننده» (#43). Null = the row's warehouse.
+  counterpartyId: uuid("counterparty_id").references(() => accountingCounterparties.id),
   quantity: integer("quantity").notNull(),
   // Shop price per unit, whole Toman. null = still unknown («برای قیمت تماس بگیرید»).
   priceToman: bigint("price_toman", { mode: "number" }),
@@ -225,6 +234,8 @@ export const requestsHistory = pgTable(
       .notNull()
       .references(() => staffUsers.id),
     kind: text("kind", { enum: historyKinds }).notNull(),
+    // A few words more, e.g. a supplier change: «<row>: از <old> به <new>» (#43).
+    note: text("note").notNull().default(""),
     at: ts("at").notNull().defaultNow(),
   },
   (t) => [

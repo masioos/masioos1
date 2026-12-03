@@ -267,6 +267,20 @@
       "when": 1796218824555,
       "tag": "0037_direct_purchase",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796231449644,
+      "tag": "0038_accounting",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796297554699,
+      "tag": "0039_history_note",
+      "breakpoints": true
     }
   ]
 }

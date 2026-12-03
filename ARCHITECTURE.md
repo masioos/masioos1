@@ -48,7 +48,7 @@ validates with zod (`rules.ts`) and calls `service.ts`.
 | `requests`   | built    | cart, request, staff edit / confirm / reject, deadline, alerts, history; order status and card-to-card payment (#19) |
 | `settings`   | built    | shop-wide settings (support phone)                                     |
 | `payments`   | planned  | online gateway (+15%, #20); card-to-card lives in `requests` for now    |
-| `accounting` | planned  | invoices and ledger; receives every paid order                         |
+| `accounting` | built    | counterparty accounts (#43): what we owe each warehouse/person; requests writes order lines |
 
 "Planned" modules come from the customer notes and do not exist yet. Each one starts with a
 `/grill`.
@@ -59,7 +59,7 @@ validates with zod (`rules.ts`) and calls `service.ts`.
 - A module reads or writes only its own tables. To use another module's data, call a function that
   module exports from `index.ts`.
 - All modules share one DB and one transaction scope. No events, no queues.
-- Dependency direction: `requests` → `catalog`, `customers`, `warehouses`, `settings` (gateway tax percent,
+- Dependency direction: `requests` → `accounting`, `catalog`, `customers`, `warehouses`, `settings` (gateway tax percent,
   #19); `catalog` → `warehouses`, `settings` (the ISACO warehouse, #8); `warehouses` → `settings`
   (marks the ISACO warehouse's row, #8).
   npm `unpdf` (Mozilla pdf.js) reads PDF price lists in catalog, server only (#3, approved by Alireza).

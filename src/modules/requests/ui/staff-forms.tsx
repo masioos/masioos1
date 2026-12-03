@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useActionState, useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { PriceInput } from "@/components/price-input";
 import { digitsOnly, groupAscii } from "@/lib/money";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { TableCell, TableRow } from "@/components/ui/table";
 import {
   addRowAction,
+  changeSupplierAction,
   confirmRequestAction,
   editRowAction,
   invoiceDiscountAction,
@@ -45,7 +46,7 @@ export function RowEditForm({
   quantity,
   discountPercent,
   isUnavailable,
-  warehouse,
+  supplier,
   purchasePrice,
   hasPurchasePrice,
   savedProfit,
@@ -61,7 +62,8 @@ export function RowEditForm({
   quantity: number;
   discountPercent: number;
   isUnavailable: boolean;
-  warehouse: string;
+  /** Who supplies the row: its warehouse, or the person / warehouse set on it (#43). */
+  supplier: string;
   /** null when the row has none, or this staff member may not see it. */
   purchasePrice: number | null;
   hasPurchasePrice: boolean;
@@ -119,7 +121,7 @@ export function RowEditForm({
             {code}
           </span>
         )}
-        <span className="text-muted-foreground block text-xs">انبار: {warehouse || "—"}</span>
+        <span className="text-muted-foreground block text-xs">تأمین‌کننده: {supplier || "—"}</span>
       </TableCell>
       <TableCell>
         <PriceInput form={formId} name="priceToman" defaultValue={price} aria-label="قیمت واحد" className="w-32" />
@@ -211,7 +213,11 @@ export function RowEditForm({
   );
 }
 
-export function AddRowForm({ requestId }: { requestId: string }) {
+/**
+ * «افزودن ردیف». A free row (no technical code) also asks its purchase price and its supplier
+ * («طرف حساب», #43); `supplierPicker` is accounting's picker, placed by the server page.
+ */
+export function AddRowForm({ requestId, supplierPicker }: { requestId: string; supplierPicker: ReactNode }) {
   const [state, formAction, pending] = useActionState(addRowAction, {});
   return (
     <form
@@ -245,6 +251,11 @@ export function AddRowForm({ requestId }: { requestId: string }) {
           <option value="pair">جفت</option>
         </select>
       </label>
+      <label className="grid gap-1 text-xs">
+        قیمت خرید (ردیف دلخواه، اجباری)
+        <PriceInput name="purchasePriceToman" className="w-36" />
+      </label>
+      {supplierPicker}
       <Button type="submit" size="sm" disabled={pending}>
         افزودن ردیف
       </Button>
@@ -423,5 +434,64 @@ export function InvoiceDiscountForm({ requestId, kind, value }: { requestId: str
         <span className="text-xs text-green-700">ذخیره شد</span>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * «عوض کردن تأمین‌کننده» (#43) on a paid order: the warehouse did not have a good after all and
+ * another supplier gives it. The shopper's invoice stays; the accounts move the row's share.
+ */
+export function ChangeSupplierForm({
+  requestId,
+  rows,
+  supplierPicker,
+}: {
+  requestId: string;
+  rows: { id: string; name: string; supplier: string }[];
+  supplierPicker: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, formAction, pending] = useActionState(changeSupplierAction, {});
+  if (!open) {
+    return (
+      <Button type="button" size="sm" variant="outline" className="w-fit" onClick={() => setOpen(true)}>
+        عوض کردن تأمین‌کننده
+      </Button>
+    );
+  }
+  return (
+    <form
+      key={state.ok ? state.attempt : "keep"}
+      action={formAction}
+      className="flex flex-wrap items-end gap-3 rounded-xl border border-dashed border-amber-400 bg-amber-50/50 p-3"
+    >
+      <input type="hidden" name="requestId" value={requestId} />
+      <p className="w-full text-sm font-bold">عوض کردن تأمین‌کننده (فاکتور مشتری عوض نمی‌شود)</p>
+      <label className="grid gap-1 text-xs">
+        ردیف
+        <select name="rowId" defaultValue="" className={`${selectClass} w-72`}>
+          <option value="" disabled>
+            — انتخاب کنید —
+          </option>
+          {rows.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name} {r.supplier ? `(الان: ${r.supplier})` : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {supplierPicker}
+      <label className="grid gap-1 text-xs">
+        قیمت خرید تأمین‌کننده‌ی تازه (واحد، تومان)
+        <PriceInput name="purchasePriceToman" className="w-36" />
+      </label>
+      <Button type="submit" size="sm" disabled={pending}>
+        ثبت
+      </Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+        انصراف
+      </Button>
+      <Status state={state} pending={pending} ok="تأمین‌کننده عوض شد" />
+    </form>
   );
 }

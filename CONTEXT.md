@@ -46,6 +46,13 @@ One word, one meaning. Use these words in code, issues and chat. Persian in brac
 | **Payee card** (کارت مقصد) | The card one order is paid to. Default: the warehouse with the largest share of the invoice; staff may change it before the payment form arrives. Recorded for accounting. |
 | **Accounting** (حسابداری) | Our own accounting software, inside this app as a module. Every paid order becomes an invoice there. |
 | **Invoice** (فاکتور) | The accounting record of a sale: who bought what, for how much, paid to which warehouse's card. |
+| **Counterparty** (طرف حساب) | Someone we keep a money account with: every warehouse (automatically) and people created from free rows (name only, no goods or card) (#43). |
+| **Counterparty account** (حساب طرف) | A counterparty's lines and balance. Always shows «مبلغ بدهکاری ما» (we owe them) and «مبلغ بستانکاری ما» (they owe us). A paid order adds each counterparty's share (purchase price × quantity) and takes the paid amount off the warehouse whose card received it. Discounts come only out of our profit. |
+| **Manual line** (سطر دستی) | A line staff add to an account: money moved outside the site, or an opening balance. Date, amount, direction, description, optional receipt. |
+| **Void** (باطل کردن) | Correcting an account line: an automatic opposite line with a reason; the original stays, struck through. Account lines are never edited or deleted. Manager only. |
+| **Change supplier** (عوض کردن تأمین‌کننده) | On a paid order's row: another counterparty supplies the good. The shopper's invoice stays; the old share is reversed and the new one recorded. |
+| **Accounting start date** (تاریخ شروع حسابداری) | A manager setting: orders paid and manual lines before it are not counted in accounts or the sales ledger (nothing is deleted). |
+| **Sales ledger** (دفتر فروش) | Every order whose payment was confirmed, by period, with totals, Excel and printable PDF (#44). |
 | **Staff** (اپراتور) | The people who sign in to the admin with mobile and password: one **manager** (مدیر) and several **sellers** (فروشنده). |
 | **Manager** (مدیر) | Alireza. Manages staff, settings, warehouses and products; always sees purchase price and profit. |
 | **Seller** (فروشنده) | Staff who work on requests. Sees purchase price and profit only if the manager allows each one for that seller. The manager can edit a seller's name and mobile, make them inactive, or delete them (gone from the list; their name stays in request history). |

@@ -74,3 +74,8 @@ Rules:
   `suggestPayee`). No history row (it needs a staff id): staff pages show «خرید مستقیم» and a first
   «تأیید خودکار (خرید مستقیم)» line from `direct`. «ویرایش فاکتور» works as on any accepted request.
 - Reads that use the clock call `connection()` first (Cache Components).
+- Accounting (#43): `decide` writes a paid order to `@/modules/accounting` (`recordPaidOrder`) in the same
+  transaction and sets `paid_at`; «لغو و برگشت پول» reverses the shares; a refund before that must name
+  the supplier (`requests_refunds.counterparty_id`, no default). Free rows need a purchase price and a
+  supplier (`requests_rows.counterparty_id`, `CounterpartyPicker`); «عوض کردن تأمین‌کننده» on paid orders
+  (`changeRowSupplier`, accounting permission) changes the row's supplier and purchase price only.

@@ -19,6 +19,8 @@ export const staffUsers = pgTable(
     // Seller permissions the manager switches per person; the manager always sees both.
     canSeePurchasePrice: boolean("can_see_purchase_price").notNull().default(false),
     canSeeProfit: boolean("can_see_profit").notNull().default(false),
+    // «حسابداری» (#43): sees accounts and may add manual lines; only the manager voids.
+    canSeeAccounting: boolean("can_see_accounting").notNull().default(false),
     lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true }),
     lastSignOutAt: timestamp("last_sign_out_at", { withTimezone: true }),
     // «فاکتور ۶ را تأیید کرد» — the newest thing this person did.

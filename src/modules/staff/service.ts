@@ -27,6 +27,7 @@ export type CurrentStaff = {
   role: StaffRole;
   canSeePurchasePrice: boolean;
   canSeeProfit: boolean;
+  canSeeAccounting: boolean;
 };
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -115,6 +116,7 @@ async function readSession(): Promise<CurrentStaff | null | "ended"> {
       isActive: staffUsers.isActive,
       canSeePurchasePrice: staffUsers.canSeePurchasePrice,
       canSeeProfit: staffUsers.canSeeProfit,
+      canSeeAccounting: staffUsers.canSeeAccounting,
     })
     .from(staffSessions)
     .innerJoin(staffUsers, eq(staffUsers.id, staffSessions.staffId))
@@ -138,6 +140,7 @@ async function readSession(): Promise<CurrentStaff | null | "ended"> {
     role: row.role,
     canSeePurchasePrice: row.canSeePurchasePrice,
     canSeeProfit: row.canSeeProfit,
+    canSeeAccounting: row.canSeeAccounting,
   };
 }
 
@@ -172,6 +175,7 @@ export async function listStaff() {
       isActive: staffUsers.isActive,
       canSeePurchasePrice: staffUsers.canSeePurchasePrice,
       canSeeProfit: staffUsers.canSeeProfit,
+      canSeeAccounting: staffUsers.canSeeAccounting,
       lastSignInAt: staffUsers.lastSignInAt,
       lastSignOutAt: staffUsers.lastSignOutAt,
       lastAction: staffUsers.lastAction,
@@ -241,9 +245,19 @@ export async function resetSellerPassword(staffId: string): Promise<Result<{ pas
 }
 
 /** Active / purchase price / profit switch of a seller. Making someone inactive signs them out at once. */
-export async function setSellerSwitch(staffId: string, which: "active" | "purchasePrice" | "profit", on: boolean): Promise<Result> {
+export async function setSellerSwitch(
+  staffId: string,
+  which: "active" | "purchasePrice" | "profit" | "accounting",
+  on: boolean,
+): Promise<Result> {
   const set =
-    which === "active" ? { isActive: on } : which === "purchasePrice" ? { canSeePurchasePrice: on } : { canSeeProfit: on };
+    which === "active"
+      ? { isActive: on }
+      : which === "purchasePrice"
+        ? { canSeePurchasePrice: on }
+        : which === "accounting"
+          ? { canSeeAccounting: on }
+          : { canSeeProfit: on };
   const updated = await db
     .update(staffUsers)
     .set(set)
