@@ -6,7 +6,7 @@ import { StaffMenu } from "@/modules/staff";
 export default function AdminLayout({ children }: LayoutProps<"/admin">) {
   return (
     <div className="flex flex-1 flex-col">
-      <nav className="bg-muted/40 flex flex-wrap items-center gap-4 border-b px-8 py-3 text-sm">
+      <nav className="bg-muted/40 flex flex-wrap items-center gap-4 border-b px-8 py-3 text-sm print:hidden">
         <Suspense fallback={<span className="font-bold">مدیریت</span>}>
           <StaffMenu
             requestsBadge={

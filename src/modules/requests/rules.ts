@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { cardHolderSchema, cardNumberSchema } from "@/lib/card";
 import { isSafePhotoName } from "@/lib/image";
+import { faDateTime } from "@/lib/date";
+import { parseJalaliDate, toJalaliText } from "@/lib/jalali";
 import { groupFa } from "@/lib/money";
 
 // Pure rules of the requests module: no DB, no React. Tests live next to this file.
@@ -841,4 +843,104 @@ export function shrinkSize(width: number, height: number, max = 1600): { width: 
  */
 export function seenByShopper(sentAt: Date, customerSeenAt: Date | null): boolean {
   return customerSeenAt !== null && customerSeenAt.getTime() >= sentAt.getTime();
+}
+
+// ── «دفتر فروش» (#44) ───────────────────────────────────────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type LedgerRange =
+  | { ok: true; from: Date; toExclusive: Date; fromText: string; toText: string }
+  | { ok: false; error: string; fromText: string; toText: string };
+
+/**
+ * The ledger's «از … تا …» (Persian dates, both days included). Empty = from the first day of this
+ * Persian month to today. Tehran has no daylight saving, so «تا» ends 24 hours after its start.
+ */
+export function ledgerRange(input: { from?: string | null; to?: string | null }, now: Date): LedgerRange {
+  const today = toJalaliText(now);
+  const fromText = input.from?.trim() || `${today.slice(0, 8)}01`;
+  const toText = input.to?.trim() || today;
+  const from = parseJalaliDate(fromText);
+  const to = parseJalaliDate(toText);
+  if (!from || !to) return { ok: false, error: "تاریخ را مثل ۱۴۰۵/۰۹/۰۱ بنویسید", fromText, toText };
+  if (from.getTime() > to.getTime()) return { ok: false, error: "«از» نباید بعد از «تا» باشد", fromText, toText };
+  // Rebuilt from the dates: Latin digits only, so the texts are safe in links and file names.
+  return { ok: true, from, toExclusive: new Date(to.getTime() + DAY_MS), fromText: toJalaliText(from), toText: toJalaliText(to) };
+}
+
+export type LedgerSource = {
+  rows: readonly ProfitRow[];
+  discountKind: DiscountKind;
+  discountValue: number;
+  refunds: readonly { amountToman: number }[];
+  /** «لغو و برگشت پول» (status refunded): the sale did not happen, so its profit counts 0. */
+  cancelled?: boolean;
+};
+
+export type LedgerAmounts = { amount: number; discount: number; profit: number; profitIncomplete: boolean; refunded: number };
+
+export const CANCELLED_LABEL = "لغو شده";
+
+/**
+ * One sales invoice's numbers, with the request page's own rules: amount = the invoice total;
+ * discount = row discounts + invoice discount; profit = «پرافیت» (0 once cancelled); refunded = all its refunds.
+ */
+export function ledgerAmounts(s: LedgerSource): LedgerAmounts {
+  const totals = invoiceTotals(s.rows, { kind: s.discountKind, value: s.discountValue });
+  const gross = s.rows.reduce((t, r) => (r.isUnavailable || r.priceToman === null ? t : t + r.priceToman * r.quantity), 0);
+  const profit = profitTotal(s.rows, totals.discount);
+  return {
+    amount: totals.total,
+    discount: gross - totals.total,
+    profit: s.cancelled ? 0 : profit.total,
+    profitIncomplete: s.cancelled ? false : profit.incomplete,
+    refunded: s.refunds.reduce((t, r) => t + r.amountToman, 0),
+  };
+}
+
+/** The totals row: each column summed over the lines shown. */
+export function ledgerTotals(lines: readonly LedgerAmounts[]): LedgerAmounts {
+  return lines.reduce(
+    (t, l) => ({
+      amount: t.amount + l.amount,
+      discount: t.discount + l.discount,
+      profit: t.profit + l.profit,
+      profitIncomplete: t.profitIncomplete || l.profitIncomplete,
+      refunded: t.refunded + l.refunded,
+    }),
+    { amount: 0, discount: 0, profit: 0, profitIncomplete: false, refunded: 0 },
+  );
+}
+
+export type LedgerLine = LedgerAmounts & {
+  requestId: string;
+  cancelled: boolean;
+  number: number;
+  paidAt: Date;
+  shopper: string;
+  /** Confirmed payments' cards, each with its warehouse (or «کارت ناشناس»). */
+  cards: string;
+};
+
+export const LEDGER_HEADERS = ["تاریخ پرداخت", "درخواست", "مشتری", "مبلغ (تومان)", "تخفیف", "پرافیت", "کارت مقصد", "برگشت داده شده"];
+
+/** The same table for Excel: a title row, the headers, one row per invoice, the totals, the page's notes. */
+export function ledgerSheet(lines: readonly LedgerLine[], totals: LedgerAmounts, period: string, start: Date | null = null) {
+  const incomplete = lines.filter((l) => l.profitIncomplete).map((l) => l.number);
+  const notes: string[] = [
+    `پرافیت سفارش «${CANCELLED_LABEL}» (لغو و برگشت پول) صفر حساب می‌شود.`,
+    ...(start ? [`از تاریخ شروع حسابداری (${faDateTime(start)}) به بعد.`] : []),
+    ...(incomplete.length ? [`* پرافیت بعضی کالاها معلوم نیست (قیمت خرید ندارند) و حساب نشده؛ درخواست‌های: ${incomplete.join("، ")}`] : []),
+  ];
+  const rows: (string | number | null)[][] = [
+    [`دفتر فروش ${period}`],
+    [],
+    LEDGER_HEADERS,
+    ...lines.map((l) => [faDateTime(l.paidAt), l.number, l.cancelled ? `${l.shopper} (${CANCELLED_LABEL})` : l.shopper, l.amount, l.discount, l.profit, l.cards, l.refunded]),
+    ["جمع", lines.length, null, totals.amount, totals.discount, totals.profit, null, totals.refunded],
+    [],
+    ...notes.map((n) => [n]),
+  ];
+  return { rows, boldRows: [0, 2, 3 + lines.length], widths: [20, 10, 22, 16, 14, 14, 40, 16] };
 }

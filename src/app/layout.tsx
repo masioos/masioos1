@@ -15,7 +15,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="fa" dir="rtl" className="h-full antialiased">
       <body className="flex min-h-full flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-8">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-8 print:hidden">
           <Link href="/" className="text-lg font-bold">
             انبارنت
           </Link>
