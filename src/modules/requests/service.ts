@@ -15,6 +15,7 @@ import { getCurrentCustomer, getCustomersByIds, saveLastAddress } from "@/module
 import {
   changeSupplier,
   counterpartyExists,
+  forecastPayee,
   listCounterparties,
   recordPaidOrder,
   recordRefundCut,
@@ -772,13 +773,16 @@ export async function getRequestForStaff(id: string, viewer: CurrentStaff) {
         or(isNull(requestsRequests.staffSeenAt), isNotNull(requestsRequests.staffUnreadMessageAt)),
       ),
     );
-  const [people, warehouses, history, deciders, suppliers, counterparties] = await Promise.all([
+  // #45: «حساب انبارها» and the two payee suggestions, while the card may change, for accounting staff.
+  const forecastOpen = canSee(viewer, "accounting") && canDo("setPayee", loaded.status) && beforePayment(loaded);
+  const [people, warehouses, history, deciders, suppliers, counterparties, forecast] = await Promise.all([
     getCustomersByIds([r.customerId]),
     listWarehouses(),
     historyOf(id),
     getStaffNames([...r.payments.flatMap((p) => (p.decidedBy ? [p.decidedBy] : [])), ...r.refunds.map((x) => x.createdBy)]),
     suppliersOf(id),
     listCounterparties(),
+    forecastOpen ? forecastPayee(shareRowsOf(loaded.rows), loaded.total) : Promise.resolve(null),
   ]);
   const names = new Map(warehouses.map((w) => [w.id, w.name]));
   const personNames = new Map(counterparties.map((c) => [c.id, c.name]));
@@ -789,6 +793,7 @@ export async function getRequestForStaff(id: string, viewer: CurrentStaff) {
     suppliers,
     payments: r.payments.map((p) => ({ ...p, decidedByName: p.decidedBy ? (deciders.get(p.decidedBy) ?? "") : "" })),
     refunds: r.refunds.map((x) => ({ ...x, createdByName: deciders.get(x.createdBy) ?? "" })),
+    payeeForecast: forecast && { ...forecast, largest: defaultPayee(loaded.rows, warehouses)?.id ?? null },
     // Payee choices: every warehouse card.
     warehouseCards: warehouses.map((w) => ({ id: w.id, name: w.name, cardNumber: w.cardNumber, cardHolder: w.cardHolder })),
     customer: people.get(r.customerId) ?? null,
@@ -1312,6 +1317,20 @@ function decide(staffId: string, requestId: string, paymentId: string, verdict: 
   };
 }
 
+/** Invoice rows as accounting reads them (#43, #45). */
+function shareRowsOf(rows: readonly (typeof requestsRows.$inferSelect)[]) {
+  return rows.map((x) => ({
+    rowId: x.id,
+    warehouseId: x.warehouseId,
+    counterpartyId: x.counterpartyId,
+    quantity: x.quantity,
+    purchasePriceToman: x.purchasePriceToman,
+    manualProfitToman: x.manualProfitToman,
+    amountToman: x.priceToman === null ? 0 : rowTotal({ ...x, priceToman: x.priceToman }),
+    isUnavailable: x.isUnavailable,
+  }));
+}
+
 /**
  * The order just became paid (#43): its suppliers' shares and the money on each payee card go to
  * accounting, in the same transaction.
@@ -1328,16 +1347,7 @@ async function recordPaid(tx: Tx, r: typeof requestsRequests.$inferSelect, paidA
     requestId: r.id,
     requestNumber: r.number,
     paidAt,
-    rows: rows.map((x) => ({
-      rowId: x.id,
-      warehouseId: x.warehouseId,
-      counterpartyId: x.counterpartyId,
-      quantity: x.quantity,
-      purchasePriceToman: x.purchasePriceToman,
-      manualProfitToman: x.manualProfitToman,
-      amountToman: x.priceToman === null ? 0 : rowTotal({ ...x, priceToman: x.priceToman }),
-      isUnavailable: x.isUnavailable,
-    })),
+    rows: shareRowsOf(rows),
     payments: payments.map((p) => ({ paymentId: p.id, amount: p.amountToman, payeeCard: p.payeeCard })),
   });
 }

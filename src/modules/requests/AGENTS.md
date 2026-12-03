@@ -42,7 +42,9 @@ Rules:
   «پرداخت پیدا نشد» (+reason) on a form sends the order back to accepted if nothing else waits. Accepted with no payment form past the
   deadline = expired; the first form (`payment_form_at`) stops the deadline, «ویرایش فاکتور» and payee changes.
   Payee card: suggested at confirm (`rules.defaultPayee`, the warehouse with the largest share, its
-  `card_holder`), staff may change it until a form arrives. Every form is a `requests_payments` row,
+  `card_holder`), staff may change it until a form arrives. Staff who may see accounting also get
+  «حساب انبارها» (#45, `ui/payee-forecast.tsx`): balances, shares, after-balances per card, and two
+  buttons «بیشترین سهم» / «صاف کردن بدهی» that go through the same `setPayee`. Every form is a `requests_payments` row,
   kept for accounting (amount at send time, payee, who decided). Receipts live in `UPLOAD_DIR/receipts`,
   served only to staff at `/admin/receipts/<file>` (never public, never cached). Shipping is پس‌کرایه.
 - Refunds (`requests_refunds`): staff record each money transfer back (amount, tracking, optional receipt

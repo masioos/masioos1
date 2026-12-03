@@ -9,6 +9,7 @@ import {
   normalizeName,
   orderShares,
   kindSummary,
+  payeeForecast,
   refundCut,
   shareToMove,
   voidSchema,
@@ -157,5 +158,63 @@ describe("accounting start date", () => {
     expect(counts(new Date("2026-11-30T23:59:00Z"), start)).toBe(false);
     expect(counts(start, start)).toBe(true);
     expect(counts(new Date(0), null)).toBe(true);
+  });
+});
+
+describe("payeeForecast («صاف کردن بدهی», #45)", () => {
+  const cards = [
+    { warehouseId: "wa", counterpartyId: "A" },
+    { warehouseId: "wb", counterpartyId: "B" },
+    { warehouseId: "wc", counterpartyId: "C" },
+  ];
+  // A: 100,000 sold, bought at 80,000. B: 50,000 sold, bought at 40,000. Total 150,000.
+  const rows = [row(), row({ rowId: "r2", counterpartyId: "B", purchasePriceToman: 40_000, amountToman: 50_000 })];
+
+  it("after = today + share, less the whole total on the card owner", () => {
+    const f = payeeForecast(rows, 150_000, new Map([["A", 10_000]]), cards);
+    expect(f.candidates.map((c) => c.warehouseId)).toEqual(["wa", "wb"]); // C has no row here
+    expect(f.lines).toEqual([
+      { counterpartyId: "A", balance: 10_000, share: 80_000, unknownCost: false, after: { wa: -60_000, wb: 90_000 } },
+      { counterpartyId: "B", balance: 0, share: 40_000, unknownCost: false, after: { wa: 40_000, wb: -110_000 } },
+    ]);
+  });
+
+  it("A already owes us a lot → B's card brings both closer to zero", () => {
+    const f = payeeForecast(rows, 150_000, new Map([["A", -200_000]]), cards);
+    // To A: A −270,000, B +40,000 (310,000). To B: A −120,000, B −110,000 (230,000).
+    expect(f.settle).toBe("wb");
+  });
+
+  it("with clean accounts the bigger share's card wins", () => {
+    // To A: |−70,000| + 40,000 = 110,000. To B: 80,000 + |−110,000| = 190,000.
+    expect(payeeForecast(rows, 150_000, new Map(), cards).settle).toBe("wa");
+  });
+
+  it("a tie goes to the larger sale share", () => {
+    const even = [row({ purchasePriceToman: 0 }), row({ rowId: "r2", counterpartyId: "B", purchasePriceToman: 0, amountToman: 100_000 })];
+    // Both cards leave one account at −200,000 and the other at 0; A comes first, B sold no more.
+    expect(payeeForecast(even, 200_000, new Map(), cards).settle).toBe("wa");
+    const bBigger = [row({ purchasePriceToman: 0 }), row({ rowId: "r2", counterpartyId: "B", purchasePriceToman: 0, amountToman: 120_000 })];
+    expect(payeeForecast(bBigger, 200_000, new Map(), cards).settle).toBe("wb");
+  });
+
+  it("a row with no purchase price is flagged «قیمت خرید نامعلوم» (its share counts 0)", () => {
+    const f = payeeForecast([row(), row({ rowId: "r2", counterpartyId: "B", purchasePriceToman: null })], 150_000, new Map(), cards);
+    expect(f.lines.map((l) => [l.counterpartyId, l.share, l.unknownCost])).toEqual([
+      ["A", 80_000, false],
+      ["B", 0, true],
+    ]);
+  });
+
+  it("unavailable rows and people do not count as cards; no card → null", () => {
+    const f = payeeForecast(
+      [row({ isUnavailable: true }), row({ rowId: "r2", counterpartyId: "P", purchasePriceToman: 30_000 })],
+      100_000,
+      new Map(),
+      cards,
+    );
+    expect(f.lines.map((l) => l.counterpartyId)).toEqual(["P"]);
+    expect(f.candidates).toEqual([]);
+    expect(f.settle).toBeNull();
   });
 });

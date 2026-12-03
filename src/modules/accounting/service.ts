@@ -12,7 +12,7 @@ import { groupFa } from "@/lib/money";
 import { getAccountingStart } from "@/modules/settings";
 import { canSee, getCurrentStaff, getStaffNames, requireStaff } from "@/modules/staff";
 import { listWarehouses } from "@/modules/warehouses";
-import { balanceBoxes, canVoid, normalizeName, orderShares, refundCut, shareToMove, type ShareRow } from "./rules";
+import { balanceBoxes, canVoid, normalizeName, orderShares, payeeForecast, refundCut, shareToMove, type PayeeForecast, type ShareRow } from "./rules";
 import { accountingCounterparties, accountingLines, type AccountingLine } from "./schema";
 
 // Server-side use cases of the accounting module (#43). Only this module touches its tables.
@@ -404,6 +404,29 @@ export async function balancesOf(ids: readonly string[]): Promise<Map<string, nu
     .where(and(inArray(accountingLines.counterpartyId, [...ids]), countedFrom(start)))
     .groupBy(accountingLines.counterpartyId);
   return new Map(rows.map((r) => [r.id, Number(r.sum)]));
+}
+
+export type PayeeForecastView = PayeeForecast & { names: Record<string, string> };
+
+/**
+ * «حساب انبارها» beside the payee card (#45): every supplier of an unpaid order, today's balance, its
+ * share, and the balance after the order for each warehouse card it could be paid to. Reads only.
+ */
+export async function forecastPayee(rows: PaidOrder["rows"], total: number): Promise<PayeeForecastView> {
+  const [byWarehouse, list] = await Promise.all([syncWarehouses(db), listWarehouses()]);
+  const shareRows = rows.map((r) => ({ ...r, counterpartyId: r.counterpartyId ?? (r.warehouseId ? (byWarehouse.get(r.warehouseId) ?? null) : null) }));
+  const ids = [...new Set(shareRows.flatMap((r) => (r.counterpartyId ? [r.counterpartyId] : [])))];
+  const [balances, named] = await Promise.all([
+    balancesOf(ids),
+    ids.length === 0
+      ? Promise.resolve([])
+      : db.select({ id: accountingCounterparties.id, name: accountingCounterparties.name }).from(accountingCounterparties).where(inArray(accountingCounterparties.id, ids)),
+  ]);
+  const cards = list.flatMap((w) => {
+    const counterpartyId = byWarehouse.get(w.id);
+    return w.cardNumber && counterpartyId ? [{ warehouseId: w.id, counterpartyId }] : [];
+  });
+  return { ...payeeForecast(shareRows, total, balances, cards), names: Object.fromEntries(named.map((n) => [n.id, n.name])) };
 }
 
 /** Staff who may open accounting (#43): the manager, and sellers with the «حسابداری» switch. */

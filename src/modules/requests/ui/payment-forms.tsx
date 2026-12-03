@@ -777,3 +777,37 @@ export function PayeeForm({
     </form>
   );
 }
+
+/** #45: «بیشترین سهم» and «صاف کردن بدهی» — one press sets that warehouse's card as the payee. */
+export function PayeeSuggestions({
+  requestId,
+  suggestions,
+  current,
+}: {
+  requestId: string;
+  suggestions: { label: string; warehouseId: string; name: string }[];
+  current: string | null;
+}) {
+  const [state, formAction, pending] = useActionState(setPayeeAction, {});
+  return (
+    <form action={formAction} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="requestId" value={requestId} />
+      <input type="hidden" name="mode" value="warehouse" />
+      {suggestions.map((s) => (
+        <Button
+          key={s.label}
+          type="submit"
+          name="warehouseId"
+          value={s.warehouseId}
+          variant={s.warehouseId === current ? "secondary" : "outline"}
+          disabled={pending}
+        >
+          {s.label}: {s.name}
+          {s.warehouseId === current && " ✓"}
+        </Button>
+      ))}
+      {pending && <span className="text-muted-foreground text-xs">در حال ذخیره…</span>}
+      {state.error && !pending && <span className="text-destructive text-sm">{state.error}</span>}
+    </form>
+  );
+}
