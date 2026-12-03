@@ -76,6 +76,9 @@ export async function AccountsList() {
   const people = await listCounterparties();
   return (
     <div className="flex flex-col gap-6">
+      <Link href="/admin/accounting/sales" className="text-primary w-fit text-sm font-medium hover:underline">
+        دفتر فروش (اکسل و PDF) ←
+      </Link>
       <Boxes
         weOwe={weOwe}
         theyOwe={theyOwe}

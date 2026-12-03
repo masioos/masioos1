@@ -48,7 +48,7 @@ validates with zod (`rules.ts`) and calls `service.ts`.
 | `requests`   | built    | cart, request, staff edit / confirm / reject, deadline, alerts, history; order status and card-to-card payment (#19) |
 | `settings`   | built    | shop-wide settings (support phone)                                     |
 | `payments`   | planned  | online gateway (+15%, #20); card-to-card lives in `requests` for now    |
-| `accounting` | built    | counterparty accounts (#43): what we owe each warehouse/person; requests writes order lines |
+| `accounting` | built    | counterparty accounts (#43): what we owe each warehouse/person; requests writes order lines. The sales ledger (#44) lives in `requests` and is linked from here |
 
 "Planned" modules come from the customer notes and do not exist yet. Each one starts with a
 `/grill`.

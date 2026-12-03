@@ -79,3 +79,7 @@ Rules:
   the supplier (`requests_refunds.counterparty_id`, no default). Free rows need a purchase price and a
   supplier (`requests_rows.counterparty_id`, `CounterpartyPicker`); «عوض کردن تأمین‌کننده» on paid orders
   (`changeRowSupplier`, accounting permission) changes the row's supplier and purchase price only.
+- «دفتر فروش» (#44): `ledger.ts` + `ui/ledger.tsx`, at `/admin/accounting/sales` (+ `/print`, `/excel`).
+  Requests with `paid_at` in the range and on/after «تاریخ شروع حسابداری»; numbers from `ledgerAmounts`
+  (the request page's own `invoiceTotals` / `profitTotal`). Accounting permission. Excel via `@/lib/xlsx`
+  (no package); PDF = the print page (menus are `print:hidden`).
