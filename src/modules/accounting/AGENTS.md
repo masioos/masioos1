@@ -8,7 +8,7 @@ imports requests (it keeps request ids and numbers, no foreign key).
 | File          | What                                                                                   |
 | ------------- | -------------------------------------------------------------------------------------- |
 | `schema.ts`   | `accounting_counterparties`, `accounting_lines`                                        |
-| `rules.ts`    | `balanceBoxes`, `orderShares`, `refundCut`, names (`normalizeName`, `nameMatch`), forms, `canVoid` + tests |
+| `rules.ts`    | `balanceBoxes`, `orderShares`, `refundCut`, `payeeForecast` (#45), names (`normalizeName`, `nameMatch`), forms, `canVoid` + tests |
 | `service.ts`  | counterparties (warehouses synced lazily), accounts, manual lines, void, receipts, writers for requests |
 | `actions.ts`  | create person (any staff: free rows need it), manual line (accounting permission), void (manager) |
 | `ui/`         | accounts list, account page, manual line form, `CounterpartyPicker`                    |
@@ -35,3 +35,7 @@ Rules:
 - Who: the manager; sellers with the «حسابداری» switch (`canSee(staff, "accounting")`) see accounts and
   add manual lines. Any staff may create a person from a free row's picker.
 - No backfill: orders paid before #43 shipped have no lines.
+- Payee forecast (#45, `forecastPayee`, reads only): for an unpaid order, each supplier's balance today,
+  its share, and its balance after the order for every warehouse card (with a row in the invoice) the
+  whole total could be paid to. «صاف کردن بدهی» = the card with the smallest sum of |balance after|;
+  a tie → the larger sale share, then the earlier row.

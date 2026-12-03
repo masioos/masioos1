@@ -68,6 +68,72 @@ export function shareToMove(rowShare: number, leftInOrder: number): { moved: num
   return { moved, refunded: rowShare - moved };
 }
 
+// ── Payee card forecast (#45) ──────────────────────────────────────────────────────────
+
+/** A warehouse whose card can take this order's money, with its account. */
+export type PayeeCandidate = { warehouseId: string; counterpartyId: string };
+
+export type ForecastLine = {
+  counterpartyId: string;
+  /** Today's balance (start date applied). */
+  balance: number;
+  /** What this order adds to what we owe them (`orderShares`). */
+  share: number;
+  /** A row of theirs has no purchase price and no typed profit: counted as 0 («قیمت خرید نامعلوم»). */
+  unknownCost: boolean;
+  /** The balance after the order, if the whole total is paid to each candidate's card (by warehouse id). */
+  after: Record<string, number>;
+};
+
+export type PayeeForecast = { lines: ForecastLine[]; candidates: PayeeCandidate[]; settle: string | null };
+
+/**
+ * «صاف کردن بدهی» (#45): what each supplier's account would be after this order is paid, for every
+ * card it could be paid to — the same lines #43 writes: + each supplier's share, − the whole total
+ * on the card owner's account. Candidates = warehouses with a card that have a row in this invoice.
+ * `settle` = the candidate leaving the smallest sum of |balance| over this invoice's suppliers;
+ * a tie → the larger sale share (row amounts), then the earlier row.
+ */
+export function payeeForecast(
+  rows: readonly ShareRow[],
+  total: number,
+  balances: ReadonlyMap<string, number>,
+  cards: readonly PayeeCandidate[],
+): PayeeForecast {
+  const shares = new Map<string, number>();
+  const sales = new Map<string, number>();
+  for (const r of rows) {
+    if (r.isUnavailable || !r.counterpartyId) continue;
+    sales.set(r.counterpartyId, (sales.get(r.counterpartyId) ?? 0) + r.amountToman);
+    shares.set(r.counterpartyId, shares.get(r.counterpartyId) ?? 0);
+  }
+  const unknown = new Set<string>();
+  for (const s of orderShares(rows)) {
+    shares.set(s.counterpartyId, (shares.get(s.counterpartyId) ?? 0) + s.amount);
+    if (s.unknownCost) unknown.add(s.counterpartyId);
+  }
+  // Map keeps first-seen order: candidates come in the order of their first row.
+  const candidates = [...shares.keys()].flatMap((id) => cards.filter((c) => c.counterpartyId === id).slice(0, 1));
+  const lines = [...shares].map(([counterpartyId, share]): ForecastLine => {
+    const balance = balances.get(counterpartyId) ?? 0;
+    const after: Record<string, number> = {};
+    for (const c of candidates) after[c.warehouseId] = balance + share - (c.counterpartyId === counterpartyId ? total : 0);
+    return { counterpartyId, balance, share, unknownCost: unknown.has(counterpartyId), after };
+  });
+  let settle: PayeeCandidate | null = null;
+  let best = 0;
+  for (const c of candidates) {
+    const sum = lines.reduce((s, l) => s + Math.abs(l.after[c.warehouseId]), 0);
+    const better =
+      settle === null || sum < best || (sum === best && (sales.get(c.counterpartyId) ?? 0) > (sales.get(settle.counterpartyId) ?? 0));
+    if (better) {
+      settle = c;
+      best = sum;
+    }
+  }
+  return { lines, candidates, settle: settle?.warehouseId ?? null };
+}
+
 // ── Names ──────────────────────────────────────────────────────────────────────────────
 
 const TITLES = /^(?:جناب\s+آقای|جناب|آقای|آقا|خانم|سرکار\s+خانم)\s+/;

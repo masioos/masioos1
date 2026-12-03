@@ -259,7 +259,7 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
         )}
       </section>
 
-      <StaffPayment r={r} cards={r.warehouseCards} suppliers={r.suppliers} />
+      <StaffPayment r={r} cards={r.warehouseCards} suppliers={r.suppliers} forecast={r.payeeForecast} />
 
       {(r.history.length > 0 || r.direct) && (
         <section className="flex flex-col gap-1">

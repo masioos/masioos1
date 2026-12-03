@@ -18,6 +18,7 @@ import {
 } from "../rules";
 import type { PaymentView, RefundView } from "../service";
 import { toman } from "./format";
+import { PayeeForecast, type PayeeForecastData } from "./payee-forecast";
 import { DeliveryPicker, DoneButton, PayeeForm, PaymentChooser, PaymentVerdict, RefundForm, ShipForm, StepForm } from "./payment-forms";
 
 // The payment part of a request page (#19), for the shopper and for staff.
@@ -206,6 +207,7 @@ export function StaffPayment({
   r,
   cards,
   suppliers,
+  forecast = null,
 }: {
   r: Omit<OrderInfo, "payments" | "refunds"> & {
     payments: (PaymentView & { decidedByName: string })[];
@@ -214,6 +216,8 @@ export function StaffPayment({
   cards: { id: string; name: string; cardNumber: string; cardHolder: string }[];
   /** #43: whose good a partial refund is for (this order's suppliers). */
   suppliers: { id: string; name: string }[];
+  /** #45: only for staff who may see accounting, while the card may change. */
+  forecast?: PayeeForecastData | null;
 }) {
   const payeeOpen = canDo("setPayee", r.status) && beforePayment(r);
   const afterAccept = !["awaiting", "confirmed", "cancelled", "rejected", "declined"].includes(r.status);
@@ -226,6 +230,7 @@ export function StaffPayment({
       <div className="flex flex-col gap-2">
         <p className="text-muted-foreground text-sm">کارت مقصد (مبلغ {toman(r.total)})</p>
         <Card card={r.payeeCard} name={r.payeeName} />
+        {payeeOpen && forecast && <PayeeForecast requestId={r.id} forecast={forecast} cards={cards} payeeCard={r.payeeCard} />}
         {payeeOpen && <PayeeForm requestId={r.id} cards={cards} />}
       </div>
       <Delivery r={r} code={false} />

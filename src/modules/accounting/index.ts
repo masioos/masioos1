@@ -7,6 +7,7 @@ export { CounterpartyPicker, type PickerChoice } from "./ui/counterparty-picker"
 export {
   changeSupplier,
   counterpartyExists,
+  forecastPayee,
   listCounterparties,
   readAccountingReceiptForViewer,
   recordPaidOrder,
@@ -16,4 +17,5 @@ export {
   type AccountingTx,
   type CounterpartyChoice,
   type PaidOrder,
+  type PayeeForecastView,
 } from "./service";
