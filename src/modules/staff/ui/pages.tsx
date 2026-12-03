@@ -27,6 +27,7 @@ const MANAGER_LINKS = [
   { href: "/admin/warehouses", label: "انبارها" },
   { href: "/admin/customers", label: "مشتری‌ها" },
   { href: "/admin/staff", label: "فروشنده‌ها" },
+  { href: "/admin/accounting", label: "حسابداری" },
   { href: "/admin/settings", label: "تنظیمات" },
 ];
 
@@ -42,7 +43,12 @@ const SELLER_LINKS = [
 export async function StaffMenu({ requestsBadge }: { requestsBadge: ReactNode }) {
   const staff = await getCurrentStaff();
   if (!staff) return <span className="font-bold">مدیریت</span>;
-  const links = staff.role === "manager" ? MANAGER_LINKS : SELLER_LINKS;
+  const links =
+    staff.role === "manager"
+      ? MANAGER_LINKS
+      : staff.canSeeAccounting
+        ? [...SELLER_LINKS, { href: "/admin/accounting", label: "حسابداری" }]
+        : SELLER_LINKS;
   return (
     <>
       <span className="font-bold">مدیریت</span>
@@ -93,6 +99,7 @@ export async function StaffTable() {
               <TableHead className="text-center">فعال</TableHead>
               <TableHead className="text-center">قیمت خرید</TableHead>
               <TableHead className="text-center">پرافیت</TableHead>
+              <TableHead className="text-center">حسابداری</TableHead>
               <TableHead>آخرین ورود</TableHead>
               <TableHead>آخرین خروج</TableHead>
               <TableHead>آخرین کار</TableHead>
@@ -131,9 +138,17 @@ export async function StaffTable() {
                       <TableCell className="text-center">
                         <SwitchBox staffId={s.id} which="profit" on={s.canSeeProfit} label={`دیدن پرافیت برای ${s.fullName}`} />
                       </TableCell>
+                      <TableCell className="text-center">
+                        <SwitchBox
+                          staffId={s.id}
+                          which="accounting"
+                          on={s.canSeeAccounting}
+                          label={`حسابداری برای ${s.fullName}`}
+                        />
+                      </TableCell>
                     </>
                   ) : (
-                    <TableCell colSpan={3} className="text-muted-foreground text-center text-xs">
+                    <TableCell colSpan={4} className="text-muted-foreground text-center text-xs">
                       همیشه فعال، همه چیز را می‌بیند
                     </TableCell>
                   )}

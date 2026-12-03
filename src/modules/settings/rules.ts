@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseJalaliDate } from "@/lib/jalali";
 
 // Pure rules of the settings module. Tests live next to this file.
 
@@ -38,4 +39,17 @@ export const gatewayTaxSchema = z.object({
     .pipe(z.string().regex(/^\d{1,3}$/, "درصد باید یک عدد بین ۰ و ۱۰۰ باشد"))
     .transform(Number)
     .pipe(z.number().max(100, "درصد باید یک عدد بین ۰ و ۱۰۰ باشد")),
+});
+
+/** «تاریخ شروع حسابداری» (#43): a Persian date, or empty = everything counts. */
+export const accountingStartSchema = z.object({
+  accountingStart: z.string().transform((s, ctx) => {
+    if (s.trim() === "") return null;
+    const d = parseJalaliDate(s);
+    if (!d) {
+      ctx.addIssue({ code: "custom", message: "تاریخ را مثل ۱۴۰۵/۰۹/۱۲ بنویسید، یا خالی بگذارید" });
+      return z.NEVER;
+    }
+    return d;
+  }),
 });

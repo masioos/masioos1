@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPhone, gatewayTaxSchema, supportPhoneSchema } from "./rules";
+import { accountingStartSchema, formatPhone, gatewayTaxSchema, supportPhoneSchema } from "./rules";
 
 describe("support phone", () => {
   it("accepts Persian digits, dashes and +98", () => {
@@ -23,5 +23,15 @@ describe("gateway tax percent", () => {
     expect(gatewayTaxSchema.parse({ gatewayTaxPercent: "0" }).gatewayTaxPercent).toBe(0);
     expect(gatewayTaxSchema.safeParse({ gatewayTaxPercent: "101" }).success).toBe(false);
     expect(gatewayTaxSchema.safeParse({ gatewayTaxPercent: "abc" }).success).toBe(false);
+  });
+});
+
+describe("accountingStartSchema (#43)", () => {
+  it("empty means everything counts; a Persian date is the start of that day in Tehran", () => {
+    expect(accountingStartSchema.parse({ accountingStart: " " }).accountingStart).toBeNull();
+    expect(accountingStartSchema.parse({ accountingStart: "۱۴۰۵/۰۹/۱۲" }).accountingStart?.toISOString()).toBe("2026-12-02T20:30:00.000Z");
+  });
+  it("refuses a date that does not exist", () => {
+    expect(accountingStartSchema.safeParse({ accountingStart: "1405/07/31" }).success).toBe(false);
   });
 });

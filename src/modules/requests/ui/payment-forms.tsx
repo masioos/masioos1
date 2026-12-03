@@ -603,7 +603,18 @@ export function ShipForm({
 }
 
 /** Staff: record one money transfer back to the shopper, with its receipt photo. */
-export function RefundForm({ requestId, left, open = false }: { requestId: string; left: number; open?: boolean }) {
+export function RefundForm({
+  requestId,
+  left,
+  open = false,
+  suppliers,
+}: {
+  requestId: string;
+  left: number;
+  open?: boolean;
+  /** #43: before «لغو و برگشت پول», whose good the money was for — never picked in advance. */
+  suppliers: { id: string; name: string }[] | null;
+}) {
   const [state, formAction, pending] = useActionState(addRefundAction, {});
   const blink = useBlink();
   const [shown, setShown] = useState(open);
@@ -621,7 +632,7 @@ export function RefundForm({ requestId, left, open = false }: { requestId: strin
       noValidate
       onSubmit={(e) => {
         const fd = new FormData(e.currentTarget);
-        const empty = ["amount", "tracking"].filter((k) => String(fd.get(k) ?? "").trim() === "");
+        const empty = ["amount", "tracking", ...(suppliers ? ["counterpartyId"] : [])].filter((k) => String(fd.get(k) ?? "").trim() === "");
         if (empty.length > 0) {
           e.preventDefault();
           blink.mark(empty);
@@ -645,6 +656,28 @@ export function RefundForm({ requestId, left, open = false }: { requestId: strin
         </Label>
         <Input id={`refund-tracking-${requestId}`} name="tracking" dir="ltr" inputMode="numeric" className={`w-56 ${blink.cls("tracking")}`} />
       </div>
+      {suppliers && (
+        <div className="grid gap-1">
+          <Label htmlFor={`refund-supplier-${requestId}`} className="text-xs">
+            این پول برای کالای کدام انبار برگشت؟
+          </Label>
+          <select
+            id={`refund-supplier-${requestId}`}
+            name="counterpartyId"
+            defaultValue=""
+            className={`${selectClass} w-72 ${blink.cls("counterpartyId")}`}
+          >
+            <option value="" disabled>
+              — انتخاب کنید —
+            </option>
+            {suppliers.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <ReceiptPicker upload={uploadRefundReceiptAction} label="عکس رسید برای مشتری (اختیاری)" />
       {state.error && <span className="text-destructive text-sm">{state.error}</span>}
       {state.ok && !pending && <span className="text-xs text-green-700">✓ برگشت پول ثبت شد و مشتری می‌بیند</span>}

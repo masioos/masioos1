@@ -157,7 +157,8 @@ export type Action =
   | "refund"
   | "setDelivery"
   | "shippingCode"
-  | "addRefund";
+  | "addRefund"
+  | "changeSupplier";
 
 /** Statuses where the request is alive and messages go both ways. */
 const OPEN: readonly Status[] = ["awaiting", "confirmed", "accepted", "payment_sent", "paid", "collecting", "shipped"];
@@ -193,6 +194,8 @@ const ALLOWED: Record<Action, readonly Status[]> = {
   // Staff record money sent back (partial or after «لغو و برگشت پول»), never more than was confirmed.
   // Not while the shopper is still paying: refunds do not lower what is left to pay.
   addRefund: ["paid", "collecting", "shipped", "refunded"],
+  // #43: the warehouse did not have it after all; another supplier gives it. Paid orders only.
+  changeSupplier: ["paid", "collecting", "shipped"],
 };
 
 /** «لغو و برگشت پول»: after payment, or an accepted order that already had a payment form. */
@@ -359,8 +362,32 @@ export const addRowSchema = z
     quantity: optionalWhole("تعداد باید بین ۱ و ۹۹۹ باشد", 1, 999),
     // For a free row; a catalog product keeps its own unit.
     unit: z.enum(["piece", "pair"]).default("piece"),
+    // #43: a free row must say what it costs us and who supplies it.
+    purchasePriceToman: optionalWhole("قیمت خرید باید یک عدد به تومان باشد", 0, 1_000_000_000_000),
+    counterpartyId: z
+      .string()
+      .default("")
+      .transform((s) => s || null),
   })
-  .refine((v) => v.code !== "" || v.name.length >= 2, { message: "کد فنی کالا یا نام ردیف را بنویسید" });
+  .superRefine((v, ctx) => {
+    if (v.code !== "") return;
+    if (v.name.length < 2) ctx.addIssue({ code: "custom", message: "کد فنی کالا یا نام ردیف را بنویسید" });
+    else if (v.purchasePriceToman === null) ctx.addIssue({ code: "custom", message: FREE_ROW_PRICE_TEXT });
+    else if (v.counterpartyId === null) ctx.addIssue({ code: "custom", message: FREE_ROW_SUPPLIER_TEXT });
+  });
+
+export const FREE_ROW_PRICE_TEXT = "برای ردیف دلخواه، قیمت خرید را بنویسید";
+export const FREE_ROW_SUPPLIER_TEXT = "برای ردیف دلخواه، طرف حساب را انتخاب کنید";
+
+/** «عوض کردن تأمین‌کننده» (#43): the row, its new supplier and what that supplier charges us. */
+export const changeSupplierSchema = z.object({
+  requestId: z.uuid(),
+  rowId: z.uuid("ردیف را انتخاب کنید"),
+  counterpartyId: z.uuid("تأمین‌کننده‌ی تازه را انتخاب کنید"),
+  purchasePriceToman: optionalWhole("قیمت خرید باید یک عدد به تومان باشد", 0, 1_000_000_000_000).pipe(
+    z.number({ error: "قیمت خرید تأمین‌کننده‌ی تازه را بنویسید" }),
+  ),
+});
 
 /** The «تخفیف» box beside the invoice total. Unticked = no discount. */
 export const invoiceDiscountSchema = z
@@ -458,7 +485,8 @@ export type HistoryKind =
   | "collecting"
   | "shipped"
   | "refunded"
-  | "refund_paid";
+  | "refund_paid"
+  | "supplier_change";
 
 /** One history line under the invoice: «<time> — <name>: تأیید کرد». */
 export const HISTORY_LABELS: Record<HistoryKind, string> = {
@@ -473,6 +501,7 @@ export const HISTORY_LABELS: Record<HistoryKind, string> = {
   shipped: "ارسال کرد",
   refunded: "لغو و برگشت پول",
   refund_paid: "پول برگرداند",
+  supplier_change: "تأمین‌کننده را عوض کرد",
 };
 
 /** «آخرین کار» on the sellers page, e.g. «فاکتور ۶ را تأیید کرد». */
@@ -490,6 +519,7 @@ export function historyNote(kind: HistoryKind, requestNumber: number): string {
     shipped: "را ارسال کرد",
     refunded: "را لغو کرد و پول را برگرداند",
     refund_paid: "پول برگرداند",
+    supplier_change: "تأمین‌کننده را عوض کرد",
   };
   // «فاکتور ۶ را تأیید کرد», «فاکتور ۶: کارت مقصد را عوض کرد»
   return verb[kind].startsWith("را ") ? `فاکتور ${n} ${verb[kind]}` : `فاکتور ${n}: ${verb[kind]}`;
@@ -668,7 +698,22 @@ export const addRefundSchema = z.object({
     .default("")
     .refine((s) => s === "" || isSafePhotoName(s), "عکس رسید پیدا نشد. دوباره انتخابش کنید.")
     .transform((s) => s || null),
+  // #43: whose good the money was for. Checked against this order's suppliers by the service.
+  counterpartyId: z
+    .string()
+    .default("")
+    .transform((s) => s || null),
 });
+
+export const REFUND_SUPPLIER_TEXT = "انتخاب کنید این پول برای کالای کدام انبار برگشت";
+
+/**
+ * #43: before «لغو و برگشت پول» a refund is for one supplier's good, so staff must say whose; after
+ * it the whole order is already taken back and no one is asked.
+ */
+export function needsRefundSupplier(status: string): boolean {
+  return status !== "refunded";
+}
 
 /** How much can still be sent back: confirmed payments minus what was already returned. */
 export function refundable(confirmed: number, refunds: readonly { amountToman: number }[]): number {

@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { isUuid } from "../ids";
 import { canDo, HISTORY_LABELS, rowProfit, parseStaffTab, profitTotal, quantityTotal, STAFF_STATUS_NAMES, STAFF_TABS } from "../rules";
+import { CounterpartyPicker, listCounterparties } from "@/modules/accounting";
 import { canSee, requireStaff } from "@/modules/staff";
 import { getRequestForStaff, listRequestsForStaff, staffAlertList, staffTabCounts } from "../service";
 import { AlertBox } from "./alerts";
@@ -19,7 +20,7 @@ import {
   StatusBadge,
   TotalFooter,
 } from "./request-view";
-import { AddRowForm, InvoiceDiscountForm, ReopenForm, RowEditForm, StaffActions } from "./staff-forms";
+import { AddRowForm, ChangeSupplierForm, InvoiceDiscountForm, ReopenForm, RowEditForm, StaffActions } from "./staff-forms";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -141,7 +142,7 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const viewer = await requireStaff();
-  const r = await getRequestForStaff(id, viewer);
+  const [r, people] = await Promise.all([getRequestForStaff(id, viewer), listCounterparties()]);
   if (!r) notFound();
   const editable = canDo("staffEdit", r.status);
   // Sellers see the «پرافیت» column only when the manager allowed it for them.
@@ -210,7 +211,7 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
                       quantity={row.quantity}
                       discountPercent={row.discountPercent}
                       isUnavailable={row.isUnavailable}
-                      warehouse={row.warehouseId ? (r.warehouseNames[row.warehouseId] ?? "") : ""}
+                      supplier={r.supplierNames[row.id] ?? ""}
                       // The raw purchase price reaches the browser only with that permission; otherwise
                       // the row shows the profit worked out here (it updates after each save).
                       purchasePrice={canSee(viewer, "purchasePrice") ? row.purchasePriceToman : null}
@@ -234,17 +235,31 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
               </Table>
             </div>
             {r.hasUnpriced && <p className="text-destructive text-sm">بعضی ردیف‌ها قیمت ندارند. قبل از تأیید قیمت بگذارید.</p>}
-            <AddRowForm requestId={r.id} />
+            <AddRowForm
+              requestId={r.id}
+              supplierPicker={<CounterpartyPicker name="counterpartyId" people={people} label="طرف حساب (ردیف دلخواه)" />}
+            />
           </>
         ) : (
           <>
             <RowsTable {...r} profit={profit} staffView />
             {canDo("reopen", r.status) && <ReopenForm requestId={r.id} accepted={r.status === "accepted"} />}
+            {canDo("changeSupplier", r.status) && canSee(viewer, "accounting") && (
+              <ChangeSupplierForm
+                requestId={r.id}
+                rows={r.rows.map((row) => ({
+                  id: row.id,
+                  name: row.name,
+                  supplier: r.supplierNames[row.id] ?? "",
+                }))}
+                supplierPicker={<CounterpartyPicker name="counterpartyId" people={people} label="تأمین‌کننده‌ی تازه" />}
+              />
+            )}
           </>
         )}
       </section>
 
-      <StaffPayment r={r} cards={r.warehouseCards} />
+      <StaffPayment r={r} cards={r.warehouseCards} suppliers={r.suppliers} />
 
       {(r.history.length > 0 || r.direct) && (
         <section className="flex flex-col gap-1">
@@ -253,6 +268,7 @@ export async function StaffRequest({ params }: { params: Promise<{ id: string }>
             {r.history.map((h, i) => (
               <li key={i}>
                 {faDateTime(h.at)} — <span className="text-foreground font-medium">{h.name}</span>: {HISTORY_LABELS[h.kind]}
+                {h.note && ` — ${h.note}`}
               </li>
             ))}
             {/* The oldest line: a direct purchase was accepted by the site itself, not by a person. */}

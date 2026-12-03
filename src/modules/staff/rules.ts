@@ -12,13 +12,15 @@ export type StaffViewer = {
   role: StaffRole;
   canSeePurchasePrice: boolean;
   canSeeProfit: boolean;
+  canSeeAccounting: boolean;
 };
 
-/** Numbers a seller sees only when the manager allowed that one for them. */
-export type Secret = "purchasePrice" | "profit";
+/** Numbers a seller sees only when the manager allowed that one for them; «حسابداری» (#43) too. */
+export type Secret = "purchasePrice" | "profit" | "accounting";
 
 export function canSee(viewer: StaffViewer, what: Secret): boolean {
   if (viewer.role === "manager") return true;
+  if (what === "accounting") return viewer.canSeeAccounting;
   return what === "purchasePrice" ? viewer.canSeePurchasePrice : viewer.canSeeProfit;
 }
 
@@ -78,6 +80,6 @@ export const editSellerSchema = addSellerSchema.extend({ staffId: z.uuid() });
 
 export const switchSchema = z.object({
   staffId: z.uuid(),
-  which: z.enum(["active", "purchasePrice", "profit"]),
+  which: z.enum(["active", "purchasePrice", "profit", "accounting"]),
   on: z.enum(["true", "false"]).transform((v) => v === "true"),
 });

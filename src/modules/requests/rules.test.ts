@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  changeSupplierSchema,
+  FREE_ROW_PRICE_TEXT,
+  FREE_ROW_SUPPLIER_TEXT,
+  needsRefundSupplier,
   isDirectCart,
   seenByShopper,
   checkMessagePhotos,
@@ -156,7 +160,10 @@ describe("request", () => {
   it("adding a row needs a code or a name", () => {
     const id = "6f1c1f3e-8a1b-4c2d-9e3f-0a1b2c3d4e5f";
     expect(addRowSchema.safeParse({ requestId: id }).success).toBe(false);
-    expect(addRowSchema.safeParse({ requestId: id, name: "لنت ترمز", priceToman: "500000" }).success).toBe(true);
+    // #43: a free row also needs its purchase price and supplier.
+    expect(
+      addRowSchema.safeParse({ requestId: id, name: "لنت ترمز", priceToman: "500000", purchasePriceToman: "400000", counterpartyId: id }).success,
+    ).toBe(true);
   });
 });
 
@@ -590,5 +597,39 @@ describe("isDirectCart (#6)", () => {
   });
   it("is never direct with no lines (a note-only cart)", () => {
     expect(isDirectCart([], "", direct)).toBe(false);
+  });
+});
+
+describe("refund supplier (#43)", () => {
+  it("asks whose good it was until the order is «لغو و برگشت پول»", () => {
+    expect(needsRefundSupplier("paid")).toBe(true);
+    expect(needsRefundSupplier("shipped")).toBe(true);
+    expect(needsRefundSupplier("refunded")).toBe(false);
+  });
+  it("has no default supplier: empty stays empty", () => {
+    const base = { requestId: "00000000-0000-4000-8000-000000000001", amount: "30000", tracking: "123456" };
+    expect(addRefundSchema.parse(base).counterpartyId).toBeNull();
+    expect(addRefundSchema.parse({ ...base, counterpartyId: "" }).counterpartyId).toBeNull();
+  });
+});
+
+describe("free rows and supplier change (#43)", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  it("a free row needs a purchase price and a supplier", () => {
+    const base = { requestId: id, name: "لنت ترمز", priceToman: "100000" };
+    expect(addRowSchema.safeParse(base).error?.issues[0]?.message).toBe(FREE_ROW_PRICE_TEXT);
+    expect(addRowSchema.safeParse({ ...base, purchasePriceToman: "80000" }).error?.issues[0]?.message).toBe(FREE_ROW_SUPPLIER_TEXT);
+    const ok = addRowSchema.parse({ ...base, purchasePriceToman: "80000", counterpartyId: id });
+    expect(ok).toMatchObject({ purchasePriceToman: 80_000, counterpartyId: id });
+  });
+  it("a catalog row needs neither", () => {
+    expect(addRowSchema.safeParse({ requestId: id, code: "RF.PR.013" }).success).toBe(true);
+  });
+  it("a supplier change needs the row, the new supplier and its price; only on paid orders", () => {
+    expect(changeSupplierSchema.safeParse({ requestId: id, rowId: id, counterpartyId: id }).success).toBe(false);
+    expect(changeSupplierSchema.parse({ requestId: id, rowId: id, counterpartyId: id, purchasePriceToman: "0" }).purchasePriceToman).toBe(0);
+    expect(canDo("changeSupplier", "paid")).toBe(true);
+    expect(canDo("changeSupplier", "accepted")).toBe(false);
+    expect(canDo("changeSupplier", "refunded")).toBe(false);
   });
 });

@@ -12,10 +12,22 @@ import { detectImageType, isSafePhotoName, PHOTO_CONTENT_TYPES } from "@/lib/ima
 import { groupFa } from "@/lib/money";
 import { getCartProducts, getProductForStaff, getPurchasePrices, type CartProduct } from "@/modules/catalog";
 import { getCurrentCustomer, getCustomersByIds, saveLastAddress } from "@/modules/customers";
+import {
+  changeSupplier,
+  counterpartyExists,
+  listCounterparties,
+  recordPaidOrder,
+  recordRefundCut,
+  reverseOrderShares,
+  warehouseCounterparties,
+} from "@/modules/accounting";
 import { canSee, getCurrentStaff, getStaffNames, noteStaffAction, type CurrentStaff } from "@/modules/staff";
 import { getDirectWarehouseIds, listWarehouses } from "@/modules/warehouses";
 import {
   beforePayment,
+  needsRefundSupplier,
+  REFUND_SUPPLIER_TEXT,
+  rowTotal,
   canCancelOrder,
   canShip,
   defaultPayee,
@@ -514,8 +526,8 @@ async function move(
   set: Partial<typeof requestsRequests.$inferInsert>,
   opts: {
     check?: (tx: Tx, r: typeof requestsRequests.$inferSelect) => Promise<Result>;
-    /** More writes in the same transaction, after the status change. */
-    also?: (tx: Tx, r: typeof requestsRequests.$inferSelect) => Promise<void>;
+    /** More writes in the same transaction, after the status change. May return a note for the history line. */
+    also?: (tx: Tx, r: typeof requestsRequests.$inferSelect) => Promise<void | { note: string }>;
     deadlineSeen?: Date;
     by?: { staffId: string; kind: HistoryKind };
   } = {},
@@ -536,8 +548,8 @@ async function move(
       .update(requestsRequests)
       .set({ ...set, updatedAt: new Date() })
       .where(eq(requestsRequests.id, id));
-    if (opts.also) await opts.also(tx, r);
-    if (opts.by) await recordHistory(tx, id, opts.by.staffId, opts.by.kind);
+    const extra = opts.also ? await opts.also(tx, r) : undefined;
+    if (opts.by) await recordHistory(tx, id, opts.by.staffId, opts.by.kind, extra?.note ?? "");
     number = r.number;
     return { ok: true };
   });
@@ -546,8 +558,8 @@ async function move(
 }
 
 /** A «تاریخچه» line. Edits by one person on one request stay one line whose time moves forward. */
-async function recordHistory(tx: Tx, requestId: string, staffId: string, kind: HistoryKind) {
-  const q = tx.insert(requestsHistory).values({ requestId, staffId, kind });
+async function recordHistory(tx: Tx, requestId: string, staffId: string, kind: HistoryKind, note = "") {
+  const q = tx.insert(requestsHistory).values({ requestId, staffId, kind, note });
   if (kind === "edit") {
     await q.onConflictDoUpdate({
       target: [requestsHistory.requestId, requestsHistory.staffId],
@@ -735,12 +747,12 @@ async function lastHandlers(requestIds: readonly string[]): Promise<Map<string, 
 /** «تاریخچه» under the invoice, newest first. */
 async function historyOf(requestId: string) {
   const rows = await db
-    .select({ staffId: requestsHistory.staffId, kind: requestsHistory.kind, at: requestsHistory.at })
+    .select({ staffId: requestsHistory.staffId, kind: requestsHistory.kind, note: requestsHistory.note, at: requestsHistory.at })
     .from(requestsHistory)
     .where(eq(requestsHistory.requestId, requestId))
     .orderBy(desc(requestsHistory.at));
   const names = await getStaffNames(rows.map((r) => r.staffId));
-  return rows.map((r) => ({ kind: r.kind, at: r.at, name: names.get(r.staffId) ?? "" }));
+  return rows.map((r) => ({ kind: r.kind, note: r.note, at: r.at, name: names.get(r.staffId) ?? "" }));
 }
 
 /**
@@ -760,22 +772,38 @@ export async function getRequestForStaff(id: string, viewer: CurrentStaff) {
         or(isNull(requestsRequests.staffSeenAt), isNotNull(requestsRequests.staffUnreadMessageAt)),
       ),
     );
-  const [people, warehouses, history, deciders] = await Promise.all([
+  const [people, warehouses, history, deciders, suppliers, counterparties] = await Promise.all([
     getCustomersByIds([r.customerId]),
     listWarehouses(),
     historyOf(id),
     getStaffNames([...r.payments.flatMap((p) => (p.decidedBy ? [p.decidedBy] : [])), ...r.refunds.map((x) => x.createdBy)]),
+    suppliersOf(id),
+    listCounterparties(),
   ]);
   const names = new Map(warehouses.map((w) => [w.id, w.name]));
+  const personNames = new Map(counterparties.map((c) => [c.id, c.name]));
   return {
     ...r,
     history,
+    // #43: whose good a partial refund is for.
+    suppliers,
     payments: r.payments.map((p) => ({ ...p, decidedByName: p.decidedBy ? (deciders.get(p.decidedBy) ?? "") : "" })),
     refunds: r.refunds.map((x) => ({ ...x, createdByName: deciders.get(x.createdBy) ?? "" })),
     // Payee choices: every warehouse card.
     warehouseCards: warehouses.map((w) => ({ id: w.id, name: w.name, cardNumber: w.cardNumber, cardHolder: w.cardHolder })),
     customer: people.get(r.customerId) ?? null,
     warehouseNames: Object.fromEntries(r.rows.flatMap((x) => (x.warehouseId ? [[x.warehouseId, names.get(x.warehouseId) ?? ""]] : []))),
+    // #43: rows whose supplier's share is counted as 0 («قیمت خرید نامعلوم»), worked out before prices are hidden.
+    unknownCostRowIds: loaded.rows
+      .filter((x) => !x.isUnavailable && (x.warehouseId || x.counterpartyId) && x.purchasePriceToman === null && x.manualProfitToman === null)
+      .map((x) => x.id),
+    // #43: who really supplies each row: the person or warehouse set on it, else its own warehouse.
+    supplierNames: Object.fromEntries(
+      r.rows.map((x) => [
+        x.id,
+        (x.counterpartyId ? personNames.get(x.counterpartyId) : x.warehouseId ? names.get(x.warehouseId) : undefined) ?? "",
+      ]),
+    ),
   };
 }
 
@@ -837,14 +865,25 @@ export async function setInvoiceDiscount(staffId: string, requestId: string, kin
 export async function addRow(
   staffId: string,
   requestId: string,
-  v: { code: string; name: string; priceToman: number | null; quantity: number | null; unit: "piece" | "pair" },
+  v: {
+    code: string;
+    name: string;
+    priceToman: number | null;
+    quantity: number | null;
+    unit: "piece" | "pair";
+    purchasePriceToman: number | null;
+    counterpartyId: string | null;
+  },
 ): Promise<Result> {
   let product: CartProduct | null = null;
   if (v.code) {
     product = await getProductForStaff(v.code);
     if (!product) return { ok: false, error: "کالایی با این کد فنی پیدا نشد" };
+  } else if (!v.counterpartyId || !(await counterpartyExists(v.counterpartyId))) {
+    return { ok: false, error: "طرف حساب پیدا نشد. دوباره انتخابش کنید." };
   }
-  const purchasePriceToman = product ? ((await getPurchasePrices([product.id])).get(product.id) ?? null) : null;
+  // A free row (#43) carries the purchase price and supplier staff typed.
+  const purchasePriceToman = product ? ((await getPurchasePrices([product.id])).get(product.id) ?? null) : v.purchasePriceToman;
   return whileEditable(staffId, requestId, async (tx) => {
     const [{ n }] = await tx.select({ n: count() }).from(requestsRows).where(eq(requestsRows.requestId, requestId));
     await tx.insert(requestsRows).values({
@@ -854,6 +893,7 @@ export async function addRow(
       name: v.name || product?.name || "",
       unit: product?.unit ?? v.unit,
       warehouseId: product?.warehouseId ?? null,
+      counterpartyId: product ? null : v.counterpartyId,
       quantity: v.quantity ?? 1,
       priceToman: v.priceToman ?? product?.shopPriceToman ?? null,
       purchasePriceToman,
@@ -862,6 +902,58 @@ export async function addRow(
     });
   });
 }
+
+/**
+ * «عوض کردن تأمین‌کننده» (#43): a paid order's row is supplied by someone else at another purchase
+ * price. The shopper's invoice does not change; accounting moves the row's share; history records it.
+ */
+export async function changeRowSupplier(
+  staffId: string,
+  requestId: string,
+  v: { rowId: string; counterpartyId: string; purchasePriceToman: number },
+): Promise<Result> {
+  let failed: string | null = null;
+  const res = await move(requestId, "changeSupplier", null, {}, {
+    also: async (tx, r) => {
+      const [row] = await tx
+        .select()
+        .from(requestsRows)
+        .where(and(eq(requestsRows.id, v.rowId), eq(requestsRows.requestId, requestId)));
+      if (!row) {
+        failed = "ردیف پیدا نشد";
+        throw new SupplierNotChanged();
+      }
+      await tx
+        .update(requestsRows)
+        .set({ counterpartyId: v.counterpartyId, purchasePriceToman: v.purchasePriceToman, manualProfitToman: null })
+        .where(eq(requestsRows.id, row.id));
+      const moved = await changeSupplier(tx, {
+        requestId,
+        requestNumber: r.number,
+        rowId: row.id,
+        to: v.counterpartyId,
+        share: row.isUnavailable ? 0 : v.purchasePriceToman * row.quantity,
+        at: new Date(),
+        rowName: row.name,
+      });
+      if (!moved.ok) {
+        failed = moved.error;
+        throw new SupplierNotChanged();
+      }
+      // Accounting names whoever held the row's share; with none (e.g. before the start date) the row's warehouse.
+      const warehouseName = row.warehouseId ? (await listWarehouses()).find((w) => w.id === row.warehouseId)?.name : undefined;
+      return { note: `«${row.name}»: از ${moved.fromName || warehouseName || "—"} به ${moved.toName}` };
+    },
+    by: { staffId, kind: "supplier_change" },
+  }).catch((e: unknown) => {
+    if (e instanceof SupplierNotChanged) return { ok: false as const, error: failed ?? NOT_ALLOWED };
+    throw e;
+  });
+  return res;
+}
+
+/** Rolls the supplier change back (nothing half-written). */
+class SupplierNotChanged extends Error {}
 
 async function notifyCustomer(tx: Pick<typeof db, "update">, requestId: string) {
   await tx.update(requestsRequests).set({ customerNotifyAt: new Date() }).where(eq(requestsRequests.id, requestId));
@@ -1206,12 +1298,64 @@ function decide(staffId: string, requestId: string, paymentId: string, verdict: 
       .returning({ id: requestsPayments.id });
     if (updated.length === 0) throw new PaymentGone();
     const { total, payments } = await progressOf(tx, r);
+    const status = statusAfterPayments(total, payments);
+    const firstPaid = status === "paid" && !r.paidAt;
+    const paidAt = new Date();
     await tx
       .update(requestsRequests)
-      .set({ status: statusAfterPayments(total, payments) })
+      .set({ status, ...(firstPaid ? { paidAt } : {}) })
       .where(eq(requestsRequests.id, requestId));
+    if (firstPaid) await recordPaid(tx, r, paidAt);
+    // #43: money confirmed on a warehouse card counts at once, even if the order is never fully paid.
+    else if (verdict === "confirmed") await recordReceived(tx, r, paymentId, paidAt);
     if (verdict === "not_found") await tx.insert(requestsMessages).values({ requestId, body: `پرداخت پیدا نشد: ${reason}` });
   };
+}
+
+/**
+ * The order just became paid (#43): its suppliers' shares and the money on each payee card go to
+ * accounting, in the same transaction.
+ */
+async function recordPaid(tx: Tx, r: typeof requestsRequests.$inferSelect, paidAt: Date) {
+  const [rows, payments] = await Promise.all([
+    tx.select().from(requestsRows).where(eq(requestsRows.requestId, r.id)),
+    tx
+      .select({ id: requestsPayments.id, amountToman: requestsPayments.amountToman, payeeCard: requestsPayments.payeeCard })
+      .from(requestsPayments)
+      .where(and(eq(requestsPayments.requestId, r.id), eq(requestsPayments.verdict, "confirmed"))),
+  ]);
+  await recordPaidOrder(tx, {
+    requestId: r.id,
+    requestNumber: r.number,
+    paidAt,
+    rows: rows.map((x) => ({
+      rowId: x.id,
+      warehouseId: x.warehouseId,
+      counterpartyId: x.counterpartyId,
+      quantity: x.quantity,
+      purchasePriceToman: x.purchasePriceToman,
+      manualProfitToman: x.manualProfitToman,
+      amountToman: x.priceToman === null ? 0 : rowTotal({ ...x, priceToman: x.priceToman }),
+      isUnavailable: x.isUnavailable,
+    })),
+    payments: payments.map((p) => ({ paymentId: p.id, amount: p.amountToman, payeeCard: p.payeeCard })),
+  });
+}
+
+/** One confirmed payment form before the order is fully paid: only the money on the payee card. */
+async function recordReceived(tx: Tx, r: typeof requestsRequests.$inferSelect, paymentId: string, at: Date) {
+  const [p] = await tx
+    .select({ id: requestsPayments.id, amountToman: requestsPayments.amountToman, payeeCard: requestsPayments.payeeCard })
+    .from(requestsPayments)
+    .where(eq(requestsPayments.id, paymentId));
+  if (!p) return;
+  await recordPaidOrder(tx, {
+    requestId: r.id,
+    requestNumber: r.number,
+    paidAt: at,
+    rows: [],
+    payments: [{ paymentId: p.id, amount: p.amountToman, payeeCard: p.payeeCard }],
+  });
 }
 
 /** The form was already answered by someone else: the transaction rolls back. */
@@ -1272,6 +1416,8 @@ export const refundOrder = (staffId: string, requestId: string, reason: string) 
     {
       check: async (_tx, r) =>
         canCancelOrder(r.status, r.paymentFormAt) ? { ok: true } : { ok: false, error: "این سفارش هنوز پرداختی ندارد." },
+      // #43: what is left of every supplier's share is taken back; the money on the cards stays.
+      also: (tx, r) => reverseOrderShares(tx, { requestId: r.id, requestNumber: r.number, at: new Date() }),
       by: { staffId, kind: "refunded" },
     },
   );
@@ -1296,11 +1442,12 @@ export async function uploadRefundReceipt(file: File) {
 export async function addRefund(
   staffId: string,
   requestId: string,
-  input: { amount: number; tracking: string; receiptFile: string | null },
+  input: { amount: number; tracking: string; receiptFile: string | null; counterpartyId: string | null },
 ): Promise<Result> {
   if (input.receiptFile && !(await receiptExists(input.receiptFile))) {
     return { ok: false, error: "عکس رسید پیدا نشد. دوباره انتخابش کنید." };
   }
+  const suppliers = await suppliersOf(requestId);
   return move(
     requestId,
     "addRefund",
@@ -1319,20 +1466,56 @@ export async function addRefund(
         const left = refundable(confirmed, done);
         if (left <= 0) return { ok: false, error: "پول تأیید شده‌ای برای برگرداندن نمانده است" };
         if (input.amount > left) return { ok: false, error: `مبلغ بیشتر از پول قابل برگشت است (${groupFa(left)} تومان)` };
+        // #43: a refund before «لغو و برگشت پول» is for one supplier's good; no default is ever assumed.
+        if (needsRefundSupplier(r.status) && suppliers.length > 0 && !suppliers.some((x) => x.id === input.counterpartyId)) {
+          return { ok: false, error: REFUND_SUPPLIER_TEXT };
+        }
         return { ok: true };
       },
-      also: async (tx) => {
-        await tx.insert(requestsRefunds).values({
-          requestId,
-          amountToman: input.amount,
-          tracking: input.tracking,
-          receiptFile: input.receiptFile,
-          createdBy: staffId,
-        });
+      also: async (tx, r) => {
+        // No supplier on any row (e.g. old free rows): the refund is recorded with none, and no cut.
+        const supplier = needsRefundSupplier(r.status) && suppliers.length > 0 ? input.counterpartyId : null;
+        const [made] = await tx
+          .insert(requestsRefunds)
+          .values({
+            requestId,
+            amountToman: input.amount,
+            tracking: input.tracking,
+            receiptFile: input.receiptFile,
+            counterpartyId: supplier,
+            createdBy: staffId,
+          })
+          .returning({ id: requestsRefunds.id });
+        if (supplier) {
+          await recordRefundCut(tx, {
+            refundId: made.id,
+            requestId,
+            requestNumber: r.number,
+            counterpartyId: supplier,
+            amount: input.amount,
+            at: new Date(),
+          });
+        }
       },
       by: { staffId, kind: "refund_paid" },
     },
   );
+}
+
+/** Who supplies the rows of one request (#43): a row's own counterparty, else its warehouse's. */
+async function suppliersOf(requestId: string): Promise<{ id: string; name: string }[]> {
+  const [rows, byWarehouse, people] = await Promise.all([
+    db.select({ warehouseId: requestsRows.warehouseId, counterpartyId: requestsRows.counterpartyId, isUnavailable: requestsRows.isUnavailable }).from(requestsRows).where(eq(requestsRows.requestId, requestId)),
+    warehouseCounterparties(),
+    listCounterparties(),
+  ]);
+  const ids = new Set(
+    rows.flatMap((x) => {
+      const id = x.counterpartyId ?? (x.warehouseId ? byWarehouse.get(x.warehouseId) : undefined);
+      return id && !x.isUnavailable ? [id] : [];
+    }),
+  );
+  return people.filter((p) => ids.has(p.id)).map(({ id, name }) => ({ id, name }));
 }
 
 /** A receipt photo for signed-in staff only; null for anyone else or a bad name. */
