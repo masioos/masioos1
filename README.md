@@ -102,6 +102,7 @@ idea → /grill → /plan → /build → you test it → /review → /ship
 | درخواست‌ها (مدیر) | http://localhost:3000/admin/requests |
 | مشتری‌ها و رمز تازه | http://localhost:3000/admin/customers |
 | تنظیمات (شماره پشتیبانی) | http://localhost:3000/admin/settings |
+| ربات قیمت ایساکو | «انبارها» › دکمه‌ی پنل ایساکو › «ربات ایساکو» |
 
 بقیه‌ی بخش‌ها (پرداخت، وضعیت سفارش، حسابداری) با دستور `/next` یکی‌یکی ساخته می‌شوند.
 
@@ -150,3 +151,11 @@ Do these in order. Each step says what you should see.
 ## For developers
 
 Read `AGENTS.md` (rules), `ARCHITECTURE.md` (shape) and `CONTEXT.md` (words).
+
+### ISACO robot on the server (#22)
+
+- The Docker image installs Chromium from Alpine's packages, and `compose.prod.yaml` passes the robot's
+  settings in (`ISACO_BROWSER_PATH` defaults to `/usr/bin/chromium-browser`). Without Docker, install
+  Chromium from the OS packages (e.g. `apt install chromium`), never from a foreign CDN, and set the path.
+- In the server's `.env` set `ISACO_AGENCY_CODE`, `ISACO_USERNAME`, `ISACO_PASSWORD` and `ISACO_ROBOT=on`.
+- Run `pnpm db:migrate` (0040, 0041). The robot then runs at 08:00 and 14:00 Tehran; the server's clock must be right.

@@ -5,6 +5,11 @@ import { crc32 } from "node:zlib";
 
 export type Cell = string | number | null;
 
+/** Background colours a row may have (light, like Excel's own good / neutral / bad). */
+export const FILLS = { green: "FFC6EFCE", yellow: "FFFFEB9C", orange: "FFFFD8A8", red: "FFFFC7CE" } as const;
+export type Fill = keyof typeof FILLS;
+const FILL_NAMES = Object.keys(FILLS) as Fill[];
+
 export type Sheet = {
   name: string;
   rows: readonly (readonly Cell[])[];
@@ -13,7 +18,19 @@ export type Sheet = {
   rightToLeft?: boolean;
   /** Column widths in characters. */
   widths?: readonly number[];
+  /** A background colour for whole rows (by 0-based row index). */
+  fills?: Readonly<Record<number, Fill>>;
+  /**
+   * Columns (0-based) holding a change as a fraction (0.125 = 12.5%): shown «▲ 12.5%» in green when
+   * up, «▼ 12.5%» in red when down (Excel's own number format, so the column still sorts).
+   */
+  changeColumns?: readonly number[];
 };
+
+/** Number format 164: green ▲ up, red ▼ down, plain 0. */
+const CHANGE_FORMAT = '[Color10]"▲ "0.0%;[Red]"▼ "0.0%;0.0%';
+/** Style ids (see stylesXml): change cells start after the 4 base styles and the 2 per colour. */
+const CHANGE_STYLE = 4 + FILL_NAMES.length * 2;
 
 /** Control characters XML 1.0 does not allow are dropped (tab, new line and return are fine). */
 const xmlSafe = (s: string) =>
@@ -45,15 +62,23 @@ export function columnName(index: number): string {
 
 function sheetXml(s: Sheet): string {
   const bold = new Set(s.boldRows ?? []);
+  const change = new Set(s.changeColumns ?? []);
   const rows = s.rows
     .map((row, r) => {
       const cells = row
         .map((v, c) => {
           if (v === null || v === "") return "";
           const ref = `${columnName(c)}${r + 1}`;
-          // Styles (see stylesXml): 1 bold text, 2 number «#,##0», 3 bold number.
-          if (typeof v === "number") return `<c r="${ref}" s="${bold.has(r) ? 3 : 2}"><v>${Math.round(v)}</v></c>`;
-          return `<c r="${ref}" t="inlineStr"${bold.has(r) ? ' s="1"' : ""}><is><t xml:space="preserve">${escapeXml(v)}</t></is></c>`;
+          // Styles (see stylesXml): 1 bold text, 2 number «#,##0», 3 bold number; 4… coloured rows.
+          const fill = s.fills?.[r];
+          const style = (num: boolean) => (fill ? 4 + FILL_NAMES.indexOf(fill) * 2 + (num ? 1 : 0) : bold.has(r) ? (num ? 3 : 1) : num ? 2 : 0);
+          if (typeof v === "number" && change.has(c) && !bold.has(r)) {
+            const st = CHANGE_STYLE + (fill ? 1 + FILL_NAMES.indexOf(fill) : 0);
+            return `<c r="${ref}" s="${st}"><v>${Math.round(v * 10_000) / 10_000}</v></c>`;
+          }
+          if (typeof v === "number") return `<c r="${ref}" s="${style(true)}"><v>${Math.round(v)}</v></c>`;
+          const st = style(false);
+          return `<c r="${ref}" t="inlineStr"${st ? ` s="${st}"` : ""}><is><t xml:space="preserve">${escapeXml(v)}</t></is></c>`;
         })
         .join("");
       return `<row r="${r + 1}">${cells}</row>`;
@@ -73,15 +98,25 @@ function sheetXml(s: Sheet): string {
 const stylesXml =
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
   `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+  `<numFmts count="1"><numFmt numFmtId="164" formatCode="${CHANGE_FORMAT.replace(/"/g, "&quot;")}"/></numFmts>` +
   `<fonts count="2"><font><sz val="11"/><name val="Tahoma"/></font><font><b/><sz val="11"/><name val="Tahoma"/></font></fonts>` +
-  `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
+  `<fills count="${2 + FILL_NAMES.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
+  FILL_NAMES.map((f) => `<fill><patternFill patternType="solid"><fgColor rgb="${FILLS[f]}"/><bgColor indexed="64"/></patternFill></fill>`).join("") +
+  `</fills>` +
   `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
   `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-  `<cellXfs count="4">` +
+  `<cellXfs count="${CHANGE_STYLE + 1 + FILL_NAMES.length}">` +
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
   `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
   `<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
   `<xf numFmtId="3" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>` +
+  FILL_NAMES.map(
+    (_, i) =>
+      `<xf numFmtId="0" fontId="0" fillId="${2 + i}" borderId="0" xfId="0" applyFill="1"/>` +
+      `<xf numFmtId="3" fontId="0" fillId="${2 + i}" borderId="0" xfId="0" applyNumberFormat="1" applyFill="1"/>`,
+  ).join("") +
+  `<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+  FILL_NAMES.map((_, i) => `<xf numFmtId="164" fontId="0" fillId="${2 + i}" borderId="0" xfId="0" applyNumberFormat="1" applyFill="1"/>`).join("") +
   `</cellXfs></styleSheet>`;
 
 function files(s: Sheet): [string, string][] {

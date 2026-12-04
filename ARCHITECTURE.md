@@ -63,6 +63,9 @@ validates with zod (`rules.ts`) and calls `service.ts`.
   #19); `catalog` → `warehouses`, `settings` (the ISACO warehouse, #8); `warehouses` → `settings`
   (marks the ISACO warehouse's row, #8).
   npm `unpdf` (Mozilla pdf.js) reads PDF price lists in catalog, server only (#3, approved by Alireza).
+  npm `playwright-core` drives a headless Chromium for the ISACO robot in catalog, server only (#22,
+  approved by Alireza). No browser is downloaded at install: the server's own Chromium (`ISACO_BROWSER_PATH`).
+  `src/instrumentation.ts` starts its 08:00 / 14:00 schedule on the Node server when `ISACO_ROBOT=on`.
   Every module with admin pages or staff actions → `staff` (sign-in checks); `staff` depends on none.
   `catalog` shows the add-to-cart button through a render prop the page passes in.
 - A module's `schema.ts` may import another module's `schema.ts` only to declare a foreign key

@@ -1162,3 +1162,135 @@ export function offWarehouseLists(modes: ReadonlyMap<string, "hidden" | "unavail
     unavailable: all.filter(([, m]) => m === "unavailable").map(([id]) => id),
   };
 }
+
+// ── ISACO robot (#22) ──────────────────────────────────────────────────────────────────
+
+const TEHRAN_MS = 3.5 * 60 * 60 * 1000; // Iran has no daylight saving since 2022.
+
+/** The robot's times, Tehran: 08:00 and 14:00, every day of the week. */
+export const ISACO_ROBOT_HOURS = [8, 14] as const;
+
+/** A slot may still start this long after its time (a short restart of the server). */
+export const ISACO_SLOT_GRACE_MINUTES = 120;
+/** A robot run not finished after this long is taken as dead (the server stopped in the middle). */
+export const ISACO_STALE_MINUTES = 10;
+
+/**
+ * The scheduled slot to run now, e.g. "2026-12-03 08" (Tehran date and hour), or null. A slot runs
+ * once: `done` holds the slots already run (their unique key in the DB, too).
+ */
+export function isacoSlotDue(now: Date, done: ReadonlySet<string>): string | null {
+  const t = new Date(now.getTime() + TEHRAN_MS);
+  const minutes = t.getUTCHours() * 60 + t.getUTCMinutes();
+  const day = t.toISOString().slice(0, 10);
+  for (const h of ISACO_ROBOT_HOURS) {
+    const slot = `${day} ${String(h).padStart(2, "0")}`;
+    if (minutes >= h * 60 && minutes < h * 60 + ISACO_SLOT_GRACE_MINUTES && !done.has(slot)) return slot;
+  }
+  return null;
+}
+
+/** Why a robot run failed, in words staff understand. */
+export const ISACO_ROBOT_ERRORS = {
+  notSetUp: "ربات ایساکو تنظیم نشده (مشخصات ورود یا مرورگر روی سرور نیست)",
+  siteDown: "سایت ایساکو باز نشد (قطع یا خیلی کند بود)",
+  login: "ورود به سایت ایساکو نشد (کد نمایندگی، نام کاربری یا رمز را روی سرور بررسی کنید)",
+  captcha: "سایت ایساکو کد امنیتی خواست؛ ربات ایستاد. فایل را دستی بگذارید.",
+  noFile: "فایل قیمت از سایت ایساکو نرسید (شاید صفحه‌ی سایت عوض شده)",
+  tooBig: "فایل قیمت ایساکو بیشتر از ۳۰ مگابایت بود",
+  busy: "ربات همین حالا در حال گرفتن قیمت است",
+  interrupted: "کار ربات نیمه‌کاره ماند (سرور وسط کار خاموش شد یا خطا داد)",
+  unknown: "خطای ناشناخته در ربات ایساکو",
+} as const;
+
+export type IsacoRobotError = keyof typeof ISACO_ROBOT_ERRORS;
+
+/**
+ * Any text the robot keeps or shows, with the ISACO sign-in values taken out (they may appear in a
+ * browser error). Short: the reason line of a run.
+ */
+export function maskSecrets(text: string, secrets: readonly (string | undefined)[]): string {
+  let out = text;
+  for (const s of secrets) if (s && s.length >= 3) out = out.split(s).join("***");
+  return out.slice(0, 300);
+}
+
+/** The red line at the top of the admin (every staff member): only while the newest robot run failed. */
+export function robotFailureBanner(last: { ok: boolean; error: string } | null): string | null {
+  return last && !last.ok ? `ربات ایساکو قیمت‌ها را نگرفت: ${last.error}` : null;
+}
+
+/** The yellow line (manager only): the newest ISACO price run has big changes not yet approved. */
+export function isacoWaitingBanner(last: { waiting: number; approvedAt: Date | null } | null, isManager: boolean): string | null {
+  if (!isManager || !last || last.waiting === 0 || last.approvedAt) return null;
+  return `${groupFa(last.waiting)} تغییر بزرگ قیمت ایساکو منتظر تأیید است`;
+}
+
+// ── ISACO price report (#22) ───────────────────────────────────────────────────────────
+
+/** What one ISACO-warehouse good did in a price run (the «دانلود گزارش» Excel). */
+/** `skipped`: a big jump that was approved but not applied, as the good's price changed meanwhile. */
+export type IsacoReportKind = "changed" | "waiting" | "same" | "missing" | "no_price" | "skipped";
+
+export type IsacoReportRow = { productId: string; kind: IsacoReportKind; oldToman: number | null; newToman: number | null };
+
+/** Every good of the ISACO warehouse with what the run did to it (same decisions as `planIsacoPrices`). */
+export function isacoReportRows(
+  isacoWarehouseId: string,
+  goods: readonly IsacoGood[],
+  prices: ReadonlyMap<string, number | null>,
+  plan: IsacoPlan,
+): IsacoReportRow[] {
+  const waiting = new Set(plan.waiting.map((c) => c.id));
+  return goods
+    .filter((g) => g.warehouseId === isacoWarehouseId)
+    .map((g): IsacoReportRow => {
+      const base = { productId: g.id, oldToman: g.purchasePriceToman };
+      if (!prices.has(g.code)) return { ...base, kind: "missing", newToman: null };
+      const price = prices.get(g.code) ?? null;
+      if (price === null) return { ...base, kind: "no_price", newToman: null };
+      if (price === g.purchasePriceToman) return { ...base, kind: "same", newToman: price };
+      return { ...base, kind: waiting.has(g.id) ? "waiting" : "changed", newToman: price };
+    });
+}
+
+export const ISACO_REPORT_LABELS: Record<IsacoReportKind, string> = {
+  changed: "قیمت عوض شد",
+  waiting: "تغییر بزرگ، منتظر تأیید",
+  same: "قیمت همان بود",
+  missing: "در فایل ایساکو پیدا نشد (قیمت قبلی ماند)",
+  no_price: "قیمت صفر یا خالی در فایل (قیمت قبلی ماند)",
+  skipped: "تغییر بزرگ، اعمال نشد (قیمت در این فاصله عوض شده بود)",
+};
+
+/** Row colours: green changed, orange waiting, yellow same, red not found / no price. */
+export const ISACO_REPORT_FILLS = { changed: "green", waiting: "orange", same: "yellow", missing: "red", no_price: "red", skipped: "red" } as const;
+
+const REPORT_ORDER: IsacoReportKind[] = ["changed", "waiting", "skipped", "same", "missing", "no_price"];
+
+/** The report sheet: a title, the counts, the headers, then one coloured row per good (grouped, by code). */
+export function isacoReportSheet(
+  title: string,
+  rows: readonly (IsacoReportRow & { code: string; name: string })[],
+  approved: boolean,
+) {
+  const sorted = [...rows].sort((a, b) => REPORT_ORDER.indexOf(a.kind) - REPORT_ORDER.indexOf(b.kind) || a.code.localeCompare(b.code));
+  const count = (k: IsacoReportKind) => rows.filter((r) => r.kind === k).length;
+  const label = (k: IsacoReportKind) => (k === "waiting" && approved ? "تغییر بزرگ، تأیید شد" : ISACO_REPORT_LABELS[k]);
+  const head: (string | number | null)[][] = [
+    [title],
+    REPORT_ORDER.filter((k) => k !== "skipped" || count(k) > 0).map((k) => `${label(k)}: ${count(k)}`),
+    [],
+    ["کد کالا", "نام کالا", "قیمت خرید قبلی (تومان)", "قیمت خرید جدید (تومان)", "درصد تغییر", "وضعیت"],
+  ];
+  const body = sorted.map((r) => [r.code, r.name, r.oldToman, r.newToman, priceChange(r.oldToman, r.newToman), label(r.kind)]);
+  const fills: Record<number, (typeof ISACO_REPORT_FILLS)[IsacoReportKind]> = {};
+  sorted.forEach((r, i) => (fills[head.length + i] = ISACO_REPORT_FILLS[r.kind]));
+  return { rows: [...head, ...body], boldRows: [0, 3], fills, changeColumns: [4], widths: [22, 50, 22, 22, 14, 40] };
+}
+
+/** (new − old) / old, e.g. 0.125 for +12.5%; null without both prices or with an old price of 0. */
+export function priceChange(oldToman: number | null, newToman: number | null): number | null {
+  if (oldToman === null || newToman === null || oldToman <= 0) return null;
+  return (newToman - oldToman) / oldToman;
+}

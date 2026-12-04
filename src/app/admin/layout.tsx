@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { IsacoBanners } from "@/modules/catalog";
 import { RequestsMenuBadge } from "@/modules/requests";
 import { StaffMenu } from "@/modules/staff";
 
@@ -17,6 +18,9 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
           />
         </Suspense>
       </nav>
+      <Suspense fallback={null}>
+        <IsacoBanners />
+      </Suspense>
       {children}
     </div>
   );

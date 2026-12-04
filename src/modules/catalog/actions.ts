@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { readSheet } from "read-excel-file/node";
 import { z } from "zod";
+import { groupFa } from "@/lib/money";
+import { runIsacoRobot } from "./isaco-robot";
 import {
   carNodeSchema,
   categoryBulkSchema,
@@ -295,6 +297,18 @@ export async function approveIsacoAction(_prev: FormState, formData: FormData): 
   if (!res.ok) return { error: res.error };
   refreshAll();
   return { ok: true };
+}
+
+/** «همین الان قیمت بگیر» (#22): the ISACO robot, now. Manager only; the robot keeps its own record. */
+export async function runIsacoRobotAction(): Promise<FormState & { message?: string }> {
+  const staff = await requireManager();
+  const res = await runIsacoRobot({ trigger: "button", staffId: staff.id });
+  refreshAll();
+  if (!res.ok) return { error: res.error };
+  return {
+    ok: true,
+    message: `قیمت‌ها گرفته شد: ${groupFa(res.changed)} قیمت عوض شد${res.waiting ? `، ${groupFa(res.waiting)} تغییر بزرگ منتظر تأیید` : ""}.`,
+  };
 }
 
 // ── Car tree (#13) ─────────────────────────────────────────────────────────────────────

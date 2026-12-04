@@ -87,11 +87,23 @@ Served by `src/app/media/[file]/route.ts` through `readPhoto`.
   good whose price changed since). Each upload is a `catalog_isaco_runs` row.
 - Price history (`catalog_price_history`): every purchase-price change — by hand (`updateProduct`),
   stock sheet, ISACO — with old / new price, source and staff. Shown on the product edit page.
-- The robot (#22) will call `importIsacoPrices` with the downloaded file.
+- The ISACO robot (#22, `isaco-robot.ts`, npm `playwright-core`): a headless Chromium (`ISACO_BROWSER_PATH`)
+  signs in to b2b.isaco.ir (`ISACO_AGENCY_CODE` / `ISACO_USERNAME` / `ISACO_PASSWORD`, env only), opens
+  `/PriceList`, presses «گزارش EXCEL لیست قیمت» and catches the download from the new tab, then runs the same
+  `parseIsacoSheet` → `importIsacoPrices(null, …)` (null = robot). ISACO encrypts its API bodies, so the robot
+  only clicks; a captcha or bot check → it stops («captcha»), never works around it. Errors are Persian
+  (`ISACO_ROBOT_ERRORS`) and `maskSecrets` keeps sign-in values out of every text and log.
+- Every robot run is a `catalog_isaco_robot_runs` row (trigger, staff, ok, error, the price run it made).
+  Schedule: `src/instrumentation.ts` → `startIsacoSchedule` when `ISACO_ROBOT=on` (the server only): every
+  minute `rules.isacoSlotDue` (08:00 and 14:00 Tehran, every day, up to 2 h late); the slot key is unique, so
+  a slot runs once even after a restart. One run at a time (process flag + an unfinished row < 10 min old).
+- «ربات ایساکو» section at the top of «قیمت ایساکو»: «همین الان قیمت بگیر» (manager, `runIsacoRobotAction`)
+  and the last 10 runs. `IsacoBanners` (admin layout): red for all staff while the newest finished robot
+  run failed; yellow for the manager while the newest price run has unapproved big changes.
 
 ## Not here yet
 
-Price lists per warehouse (#3), ISACO robot (#22), Torob (#7). No delete of products or list items.
+Price lists per warehouse (#3), Torob (#7). Robots for other warehouses. No delete of products or list items.
 
 ## Goods table (#29)
 
