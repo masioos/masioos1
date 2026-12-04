@@ -12,7 +12,6 @@ type Option = { id: string; name: string; parentId?: string | null };
 
 export type ProductFormOptions = {
   warehouses: Option[];
-  cars: Option[];
   categories: Option[];
   brands: Option[];
   countries: Option[];
@@ -31,7 +30,6 @@ export type ProductFormValues = {
   description: string;
   purchasePriceToman: number | null;
   unit: "piece" | "pair";
-  carIds: string[];
 };
 
 function Select({
@@ -84,7 +82,6 @@ export function ProductForm({
     const p = product?.[key];
     return p === null || p === undefined ? "" : String(p);
   };
-  const carIds = new Set(typed ? [typed.carIds ?? []].flat() : (product?.carIds ?? []));
 
   return (
     <form key={state.attempt ?? 0} action={formAction} className="grid max-w-2xl gap-4">
@@ -140,27 +137,10 @@ export function ProductForm({
         </div>
       </div>
 
-      <fieldset className="grid gap-2 rounded-lg border p-3">
-        <legend className="px-1 text-sm font-medium">خودروهای سازگار</legend>
-        {/* The ticks this page opened with: unchanged → saving leaves the car links alone (#30). */}
-        {/* The category this page opened with (#27): unchanged → saving keeps the product's category now. */}
-        {product && <input type="hidden" name="loadedCategoryId" value={product.categoryId ?? ""} />}
-        {(product?.carIds ?? []).map((id) => (
-          <input key={id} type="hidden" name="loadedCarIds" value={id} />
-        ))}
-        {options.cars.length === 0 ? (
-          <p className="text-muted-foreground text-sm">اول در «فهرست‌ها» خودرو اضافه کنید.</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-            {options.cars.map((c) => (
-              <label key={c.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="carIds" value={c.id} defaultChecked={carIds.has(c.id)} />
-                {c.name}
-              </label>
-            ))}
-          </div>
-        )}
-      </fieldset>
+      {/* The category this page opened with (#27): unchanged → saving keeps the product's category now. */}
+      {product && <input type="hidden" name="loadedCategoryId" value={product.categoryId ?? ""} />}
+      {/* Cars are not in this form (#50): they are picked in «خودروهای مناسب» below it. No car ticks
+          are sent, so the save leaves the product's car links alone (loaded = typed = none, #30). */}
 
       <div className="grid gap-1.5">
         <Label htmlFor="description">توضیحات</Label>

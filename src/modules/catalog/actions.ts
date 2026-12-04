@@ -16,7 +16,6 @@ import {
   parseStockSheetRows,
   productCellSchema,
   productFitsSchema,
-  sameIds,
   productFlagsSchema,
   productFormSchema,
   type StockRowError,
@@ -91,8 +90,7 @@ export type ProductFormState = FormState & {
 
 function typedValues(formData: FormData): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  for (const [k, v] of formData) if (typeof v === "string" && k !== "carIds" && k !== "loadedCarIds") out[k] = v;
-  out.carIds = formData.getAll("carIds").filter((v): v is string => typeof v === "string");
+  for (const [k, v] of formData) if (typeof v === "string") out[k] = v;
   return out;
 }
 
@@ -101,10 +99,7 @@ function productError(prev: ProductFormState, formData: FormData, error: string)
 }
 
 function readProductForm(formData: FormData) {
-  return productFormSchema.safeParse({
-    ...Object.fromEntries(formData),
-    carIds: formData.getAll("carIds"),
-  });
+  return productFormSchema.safeParse(Object.fromEntries(formData));
 }
 
 export async function createProductAction(
@@ -130,15 +125,12 @@ export async function updateProductAction(
   if (!id.success) return { error: "کالا پیدا نشد" };
   const parsed = readProductForm(formData);
   if (!parsed.success) return productError(prev, formData, firstError(parsed.error));
-  // The car ticks as the form loaded them: unchanged → the links are left alone (#30).
-  const loaded = formData.getAll("loadedCarIds").filter((v): v is string => typeof v === "string");
   // The category the form opened with (#27): unchanged → a move or guess made meanwhile stays.
   const loadedCategory = z.uuid().safeParse(formData.get("loadedCategoryId"));
   const res = await updateProduct(
     id.data,
     parsed.data,
     staff.id,
-    !sameIds(loaded, parsed.data.carIds),
     loadedCategory.success ? loadedCategory.data : null,
   );
   if (!res.ok) return productError(prev, formData, res.error);

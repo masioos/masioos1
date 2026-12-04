@@ -115,6 +115,7 @@ Price lists per warehouse (#3), Torob (#7). Robots for other warehouses. No dele
 
 - `catalog_products.fits_checked_at`: null = «❌ ناقص»; set the first time the manager presses «تکمیل شد» in the window (`ui/fits-window.tsx`, `saveProductFitsAction`). The ticked cars and types replace the product's `catalog_product_cars`.
 - Ticks only on cars and types (`fitsIdsOk`); makers just open and close.
+- The good's edit page (#50) opens the same window from «خودروهای مناسب» (`ProductFits`). The product form has no cars: creating or saving a good never touches `catalog_product_cars`; the window is the only place that does.
 - Imports never add a file's car to a product that is «✅ تکمیل»: the manager's ticks win.
 
 ## «دسته‌بندی» (#27)
