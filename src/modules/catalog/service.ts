@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db/client";
 import { env } from "@/env";
 import { getIsacoWarehouseId, setIsacoWarehouseId } from "@/modules/settings";
@@ -23,6 +23,9 @@ import {
   MAX_PHOTOS_PER_PRODUCT,
   normalizeCode,
   PHOTO_CONTENT_TYPES,
+  isacoReportRows,
+  ISACO_ROBOT_ERRORS,
+  ISACO_STALE_MINUTES,
   planIsacoPrices,
   planStockImport,
   nameForSave,
@@ -70,6 +73,8 @@ import {
   catalogCategories,
   catalogCategoryWords,
   catalogCountries,
+  catalogIsacoReportRows,
+  catalogIsacoRobotRuns,
   catalogIsacoRuns,
   catalogIsacoWaiting,
   catalogPartGroups,
@@ -1136,6 +1141,43 @@ export async function getPurchasePrices(ids: readonly string[]): Promise<Map<str
 // ── ISACO prices (#8) ──────────────────────────────────────────────────────────────────
 
 export type IsacoRun = typeof catalogIsacoRuns.$inferSelect & { staffName: string };
+export type IsacoRobotRun = typeof catalogIsacoRobotRuns.$inferSelect & { staffName: string; changed: number | null; waiting: number | null };
+
+/**
+ * A robot run still «در حال کار» after ISACO_STALE_MINUTES died with the server (a restart in the
+ * middle): mark it failed, so the list does not wait for ever and the red line shows.
+ */
+export async function closeStaleRobotRuns() {
+  await db
+    .update(catalogIsacoRobotRuns)
+    .set({ ok: false, error: ISACO_ROBOT_ERRORS.interrupted, finishedAt: new Date() })
+    .where(and(isNull(catalogIsacoRobotRuns.finishedAt), lt(catalogIsacoRobotRuns.at, new Date(Date.now() - ISACO_STALE_MINUTES * 60_000))));
+}
+
+/** The ISACO robot's last runs (#22), newest first, with the price run each one made. */
+export async function listIsacoRobotRuns(limit = 10): Promise<IsacoRobotRun[]> {
+  await closeStaleRobotRuns();
+  const rows = await db
+    .select({ r: catalogIsacoRobotRuns, changed: catalogIsacoRuns.changed, waiting: catalogIsacoRuns.waiting })
+    .from(catalogIsacoRobotRuns)
+    .leftJoin(catalogIsacoRuns, eq(catalogIsacoRuns.id, catalogIsacoRobotRuns.isacoRunId))
+    .orderBy(desc(catalogIsacoRobotRuns.at))
+    .limit(limit);
+  const names = await getStaffNames(rows.flatMap((x) => (x.r.staffId ? [x.r.staffId] : [])));
+  return rows.map((x) => ({ ...x.r, staffName: x.r.staffId ? (names.get(x.r.staffId) ?? "") : "", changed: x.changed, waiting: x.waiting }));
+}
+
+/** The newest finished robot run: the red line at the top of the admin shows while it failed. */
+export async function lastFinishedRobotRun(): Promise<{ ok: boolean; error: string } | null> {
+  const [r] = await db
+    .select({ ok: catalogIsacoRobotRuns.ok, error: catalogIsacoRobotRuns.error })
+    .from(catalogIsacoRobotRuns)
+    .where(isNotNull(catalogIsacoRobotRuns.finishedAt))
+    .orderBy(desc(catalogIsacoRobotRuns.at))
+    .limit(1);
+  return r ?? null;
+}
+
 export type IsacoWaitingRow = { code: string; name: string; oldToman: number | null; newToman: number };
 
 /** The newest upload of ISACO's file, or null. */
@@ -1178,9 +1220,10 @@ const NO_ISACO_WAREHOUSE = "اول انبار ایساکو را انتخاب ک�
  * Big jumps wait (when there are more than 50); older waiting rows are dropped (their file is old).
  */
 export async function importIsacoPrices(
-  staffId: string,
+  /** null = the ISACO robot (#22). */
+  staffId: string | null,
   sheet: { prices: Map<string, number | null>; fileRows: number; badRows: number },
-): Promise<{ ok: true; report: IsacoReport } | { ok: false; error: string }> {
+): Promise<{ ok: true; report: IsacoReport; runId: string } | { ok: false; error: string }> {
   const warehouseId = await getIsacoWarehouseId();
   if (!warehouseId || !(await warehouseExists(warehouseId))) return { ok: false, error: NO_ISACO_WAREHOUSE };
 
@@ -1197,6 +1240,7 @@ export async function importIsacoPrices(
       .where(eq(catalogProducts.warehouseId, warehouseId))
       .for("update");
     const plan = planIsacoPrices(warehouseId, goods, sheet.prices);
+    const report = isacoReportRows(warehouseId, goods, sheet.prices, plan);
     const now = new Date();
     for (const c of plan.apply) {
       await tx.update(catalogProducts).set({ purchasePriceToman: c.newToman, updatedAt: now }).where(eq(catalogProducts.id, c.id));
@@ -1220,6 +1264,11 @@ export async function importIsacoPrices(
         waiting: plan.waiting.length,
       })
       .returning({ id: catalogIsacoRuns.id });
+    // «دانلود گزارش» (#22): only the newest run's report is kept.
+    await tx.delete(catalogIsacoReportRows);
+    for (let i = 0; i < report.length; i += 1000) {
+      await tx.insert(catalogIsacoReportRows).values(report.slice(i, i + 1000).map((r) => ({ ...r, runId: run.id })));
+    }
     for (let i = 0; i < plan.waiting.length; i += 1000) {
       await tx.insert(catalogIsacoWaiting).values(
         plan.waiting.slice(i, i + 1000).map((c) => ({ runId: run.id, productId: c.id, oldToman: c.oldToman, newToman: c.newToman })),
@@ -1228,6 +1277,7 @@ export async function importIsacoPrices(
     const row = ({ code, name, oldToman, newToman }: IsacoWaitingRow) => ({ code, name, oldToman, newToman });
     return {
       ok: true as const,
+      runId: run.id,
       report: {
         fileRows: sheet.fileRows,
         badRows: sheet.badRows,
@@ -1260,6 +1310,14 @@ export async function approveIsacoWaiting(staffId: string, runId: string): Promi
       : [];
     const applied = waitingToApply(waiting, new Map(goods.map((g) => [g.id, g])), isacoId);
     const now = new Date();
+    // The report must not say «تأیید شد» for a jump that was left out.
+    const left = waiting.filter((w) => !applied.includes(w)).map((w) => w.productId);
+    if (left.length) {
+      await tx
+        .update(catalogIsacoReportRows)
+        .set({ kind: "skipped" })
+        .where(and(eq(catalogIsacoReportRows.runId, runId), inArray(catalogIsacoReportRows.productId, left)));
+    }
     for (const w of applied) {
       await tx.update(catalogProducts).set({ purchasePriceToman: w.newToman, updatedAt: now }).where(eq(catalogProducts.id, w.productId));
     }

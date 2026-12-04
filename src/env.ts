@@ -16,6 +16,14 @@ const schema = z.object({
       "ADMIN_LOGIN_PATH must not be an address the shop already uses",
     )
     .default("/admin/login"),
+  // ISACO robot (#22): sign-in at b2b.isaco.ir, set only on the server (never in code or chat).
+  ISACO_AGENCY_CODE: z.string().optional(),
+  ISACO_USERNAME: z.string().optional(),
+  ISACO_PASSWORD: z.string().optional(),
+  // Chromium / Chrome / Edge program the robot opens (headless).
+  ISACO_BROWSER_PATH: z.string().optional(),
+  // "on" = run by itself at 08:00 and 14:00 Tehran. Off on developer PCs: there only the button runs it.
+  ISACO_ROBOT: z.enum(["on", "off"]).default("off"),
 });
 
 export const env = schema.parse(process.env);

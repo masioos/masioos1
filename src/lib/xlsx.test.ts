@@ -44,4 +44,25 @@ describe("xlsx", () => {
     expect(sheet).not.toContain('r="A3"');
     expect(files.get("xl/workbook.xml")).toContain('name="دفتر فروش"');
   });
+
+  it("colours whole rows (text and numbers)", () => {
+    const files = unzip(xlsxBytes({ name: "x", rows: [["a", 1], ["b", 2]], fills: { 0: "green", 1: "red" } }));
+    const sheet = files.get("xl/worksheets/sheet1.xml") ?? "";
+    // green = styles 4 (text) / 5 (number); red is the 4th colour = 10 / 11.
+    expect(sheet).toContain('<c r="A1" t="inlineStr" s="4">');
+    expect(sheet).toContain('<c r="B1" s="5"><v>1</v></c>');
+    expect(sheet).toContain('<c r="B2" s="11"><v>2</v></c>');
+    const styles = files.get("xl/styles.xml") ?? "";
+    expect(styles).toContain('<fills count="6">');
+    expect(styles).toContain('<cellXfs count="17">');
+    expect(styles).toContain("FFC6EFCE");
+  });
+
+  it("shows a change column as a green ▲ / red ▼ percent, still a number", () => {
+    const files = unzip(xlsxBytes({ name: "x", rows: [[0.125], [-0.5]], fills: { 1: "red" }, changeColumns: [0] }));
+    const sheet = files.get("xl/worksheets/sheet1.xml") ?? "";
+    expect(sheet).toContain('<c r="A1" s="12"><v>0.125</v></c>');
+    expect(sheet).toContain('<c r="A2" s="16"><v>-0.5</v></c>');
+    expect(files.get("xl/styles.xml")).toContain("[Color10]&quot;▲ &quot;0.0%;[Red]&quot;▼ &quot;0.0%;0.0%");
+  });
 });

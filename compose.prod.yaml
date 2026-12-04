@@ -8,6 +8,12 @@ services:
     environment:
       DATABASE_URL: postgres://anbarnet:${POSTGRES_PASSWORD}@db:5432/anbarnet
       UPLOAD_DIR: /app/uploads
+      # ISACO robot (#22): set these in the server's .env (never commit them). Off until ISACO_ROBOT=on.
+      ISACO_AGENCY_CODE: ${ISACO_AGENCY_CODE:-}
+      ISACO_USERNAME: ${ISACO_USERNAME:-}
+      ISACO_PASSWORD: ${ISACO_PASSWORD:-}
+      ISACO_BROWSER_PATH: ${ISACO_BROWSER_PATH:-/usr/bin/chromium-browser}
+      ISACO_ROBOT: ${ISACO_ROBOT:-off}
     volumes:
       # Product photos. Back this volume up together with the database.
       - uploads:/app/uploads

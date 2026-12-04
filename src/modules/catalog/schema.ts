@@ -8,6 +8,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -209,4 +210,45 @@ export const catalogIsacoWaiting = pgTable(
     newToman: bigint("new_toman", { mode: "number" }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.runId, t.productId] })],
+);
+
+/**
+ * «دانلود گزارش» (#22): what the newest ISACO price run did to every good of the ISACO warehouse.
+ * Only the newest run is kept (a new run replaces these rows).
+ */
+export const catalogIsacoReportRows = pgTable(
+  "catalog_isaco_report_rows",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => catalogIsacoRuns.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => catalogProducts.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["changed", "waiting", "same", "missing", "no_price", "skipped"] }).notNull(),
+    oldToman: bigint("old_toman", { mode: "number" }),
+    newToman: bigint("new_toman", { mode: "number" }),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.productId] })],
+);
+
+/**
+ * Every run of the ISACO robot (#22), good or failed. `slot` ("2026-12-03 08", Tehran) is set on a
+ * scheduled run and is unique, so a slot never runs twice; a press of «همین الان قیمت بگیر» has none.
+ */
+export const catalogIsacoRobotRuns = pgTable(
+  "catalog_isaco_robot_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    slot: text("slot"),
+    trigger: text("trigger", { enum: ["schedule", "button"] }).notNull(),
+    staffId: uuid("staff_id").references(() => staffUsers.id),
+    ok: boolean("ok").notNull().default(false),
+    /** Why it failed, in Persian; '' while running or on success. Never holds a sign-in value. */
+    error: text("error").notNull().default(""),
+    isacoRunId: uuid("isaco_run_id").references(() => catalogIsacoRuns.id, { onDelete: "set null" }),
+  },
+  (t) => [uniqueIndex("catalog_isaco_robot_runs_slot").on(t.slot), index("catalog_isaco_robot_runs_at_idx").on(t.at)],
 );

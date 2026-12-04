@@ -107,7 +107,7 @@ function PriceHistory({ rows }: { rows: Awaited<ReturnType<typeof priceHistory>>
                   <td className="p-2">{price(r.oldToman)}</td>
                   <td className="p-2">{price(r.newToman)}</td>
                   <td className="p-2">{SOURCE_NAMES[r.source]}</td>
-                  <td className="p-2">{r.staffName || "—"}</td>
+                  <td className="p-2">{r.staffName || (!r.staffId && r.source === "isaco" ? "ربات ایساکو" : "—")}</td>
                 </tr>
               ))}
             </tbody>

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useActionState, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { groupFa } from "@/lib/money";
-import { approveIsacoAction, chooseIsacoWarehouseAction } from "../actions";
+import { approveIsacoAction, chooseIsacoWarehouseAction, runIsacoRobotAction } from "../actions";
 import type { IsacoReport } from "../service";
 import { PriceList, Summary } from "./import-form";
 
@@ -132,6 +132,20 @@ export function ApproveIsacoForm({ runId }: { runId: string }) {
         {pending ? "در حال ذخیره…" : "تأیید تغییرهای بزرگ"}
       </Button>
       {state.error && <span className="text-destructive text-sm">{state.error}</span>}
+    </form>
+  );
+}
+
+/** «همین الان قیمت بگیر» (#22): the robot signs in to ISACO now (it takes a minute or two). */
+export function IsacoRobotButton({ disabled }: { disabled: boolean }) {
+  const [state, action, pending] = useActionState(runIsacoRobotAction, {});
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-2">
+      <Button type="submit" disabled={disabled || pending}>
+        {pending ? "در حال گرفتن قیمت از ایساکو… (یکی دو دقیقه)" : "همین الان قیمت بگیر"}
+      </Button>
+      {!pending && state.error && <span className="text-destructive text-sm">{state.error}</span>}
+      {!pending && state.message && <span className="text-sm text-green-700">✓ {state.message}</span>}
     </form>
   );
 }

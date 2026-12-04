@@ -12,6 +12,8 @@ RUN DATABASE_URL=postgres://build/build pnpm build
 FROM node:24-alpine AS run
 WORKDIR /app
 ENV NODE_ENV=production
+# Chromium for the ISACO robot (#22), from Alpine's own packages (no foreign download).
+RUN apk add --no-cache chromium
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
