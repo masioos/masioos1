@@ -28,6 +28,7 @@ export function FitsCell({
   carIds,
   kids,
   manager,
+  label,
 }: {
   productId: string;
   productName: string;
@@ -35,6 +36,8 @@ export function FitsCell({
   carIds: string[];
   kids: Kids;
   manager: boolean;
+  /** The button's text; without it, «✅ تکمیل» / «❌ ناقص» (the goods table). */
+  label?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -44,13 +47,17 @@ export function FitsCell({
     <>
       <button
         type="button"
-        className={`rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap ${done ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`}
+        className={
+          label
+            ? "rounded-lg border bg-white px-3 py-1.5 text-sm font-medium hover:bg-gray-50"
+            : `rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap ${done ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`
+        }
         onClick={() => {
           setOpen(true);
           dialog.current?.showModal();
         }}
       >
-        {done ? "✅ تکمیل" : "❌ ناقص"}
+        {label ?? (done ? "✅ تکمیل" : "❌ ناقص")}
       </button>
       <dialog
         ref={dialog}
@@ -75,6 +82,53 @@ export function FitsCell({
         )}
       </dialog>
     </>
+  );
+}
+
+/**
+ * «خودروهای مناسب» on a good's edit page (#50): what is ticked now, and a button that opens the
+ * same window as «مناسبه» in «کالاها». Saving there re-renders the page with the new list.
+ */
+export function ProductFits({
+  productId,
+  productName,
+  done,
+  carIds,
+  cars,
+  carNodes,
+}: {
+  productId: string;
+  productName: string;
+  done: boolean;
+  carIds: string[];
+  /** The ticked cars and types, labelled «کارخانه › خودرو › نوع». */
+  cars: { id: string; label: string }[];
+  carNodes: CarNode[];
+}) {
+  const kids = useCarKids(carNodes);
+  return (
+    <section className="flex flex-col gap-2 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-bold">خودروهای مناسب</h2>
+        <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${done ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`}>
+          {done ? "✅ تکمیل" : "❌ ناقص"}
+        </span>
+      </div>
+      {cars.length === 0 ? (
+        <p className="text-muted-foreground text-sm">هنوز خودرویی انتخاب نشده.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-1.5 text-sm">
+          {cars.map((c) => (
+            <li key={c.id} className="rounded-md bg-[#fbf7f2] px-2 py-0.5">
+              {c.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div>
+        <FitsCell productId={productId} productName={productName} done={done} carIds={carIds} kids={kids} manager label="انتخاب خودروهای مناسب" />
+      </div>
+    </section>
   );
 }
 

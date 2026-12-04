@@ -148,10 +148,6 @@ export const productFormSchema = z.object({
   categoryId: optionalId,
   countryId: optionalId,
   partGroupId: optionalId,
-  carIds: z
-    .array(z.uuid())
-    .default([])
-    .transform((ids) => [...new Set(ids)]),
   description: z.string().trim().max(5000).default(""),
   unit: z.enum(["piece", "pair"]).default("piece"),
   purchasePriceToman: z
@@ -927,12 +923,6 @@ export function linksToAdd<T extends { productId: string }>(links: readonly T[],
   return links.filter((l) => !checked.has(l.productId));
 }
 
-/** The same ids, in any order (the product form's cars were not changed). */
-export function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  const x = new Set(a);
-  const y = new Set(b);
-  return x.size === y.size && [...x].every((id) => y.has(id));
-}
 
 // ── «دسته‌بندی» (#27) ───────────────────────────────────────────────────────────────────
 

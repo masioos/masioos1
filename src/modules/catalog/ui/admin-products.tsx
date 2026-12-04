@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { faDateTime } from "@/lib/date";
 import { canSee, requireStaff } from "@/modules/staff";
-import { formatToman, isUuid } from "../rules";
+import { carLabel, formatToman, isUuid } from "../rules";
 import {
   getProductForEdit,
   priceHistory,
@@ -10,6 +10,7 @@ import {
   listAllProductsAdmin,
   listCarNodes,
 } from "../service";
+import { ProductFits } from "./fits-window";
 import { FlagButton } from "./flag-button";
 import { GoodsTable } from "./goods-table";
 import { PhotoManager } from "./photo-manager";
@@ -56,13 +57,18 @@ export async function EditProduct({
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   if (!isUuid(id)) notFound();
-  const [data, options, history] = await Promise.all([getProductForEdit(id), listProductFormOptions(), priceHistory(id)]);
+  const [data, options, history, carNodes] = await Promise.all([
+    getProductForEdit(id),
+    listProductFormOptions(),
+    priceHistory(id),
+    listCarNodes(),
+  ]);
   if (!data) notFound();
   const { product, carIds, photos } = data;
 
   return (
     <div className="flex flex-col gap-6">
-      {one(sp.saved) && <p className="text-sm text-green-700">کالا ثبت شد. حالا می‌توانید عکس اضافه کنید.</p>}
+      {one(sp.saved) && <p className="text-sm text-green-700">کالا ثبت شد. حالا می‌توانید عکس و خودروهای مناسب را اضافه کنید.</p>}
       <div className="flex flex-wrap items-center gap-3">
         <FlagButton id={product.id} flag="isActive" value={product.isActive} />
         <FlagButton id={product.id} flag="isUnavailable" value={product.isUnavailable} />
@@ -72,7 +78,15 @@ export async function EditProduct({
           </Link>
         )}
       </div>
-      <ProductForm options={options} product={{ ...product, carIds }} />
+      <ProductForm options={options} product={product} />
+      <ProductFits
+        productId={product.id}
+        productName={product.name}
+        done={product.fitsCheckedAt !== null}
+        carIds={carIds}
+        cars={carIds.map((id) => ({ id, label: carLabel(carNodes, id) })).sort((a, b) => a.label.localeCompare(b.label, "fa"))}
+        carNodes={carNodes}
+      />
       <PhotoManager productId={product.id} photos={photos} />
       <PriceHistory rows={history} />
     </div>

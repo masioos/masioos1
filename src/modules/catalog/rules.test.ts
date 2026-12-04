@@ -18,7 +18,6 @@ import {
   filterGoods,
   fitsIdsOk,
   linksToAdd,
-  sameIds,
   shopCarLabel,
   productFitsSchema,
   nameForSave,
@@ -249,10 +248,6 @@ describe("review fixes", () => {
   });
   it("a price above the maximum is refused", () => {
     expect(productFormSchema.safeParse({ ...valid, purchasePriceToman: "9".repeat(16) }).success).toBe(false);
-  });
-  it("a car picked twice is kept once", () => {
-    const id = "6f1c1f3e-8a1b-4c2d-9e3f-0a1b2c3d4e5f";
-    expect(productFormSchema.parse({ ...valid, carIds: [id, id] }).carIds).toEqual([id]);
   });
   it("car names from staff and from Excel get one spelling", () => {
     expect(normalizeName("  پژو   ۴۰۵ ")).toBe("پژو 405");
@@ -821,11 +816,6 @@ describe("«مناسبه» in the shop and in imports (#30)", () => {
     ];
     expect(linksToAdd(links, new Set(["b"]))).toEqual([{ productId: "a", carId: "c" }]);
     expect(linksToAdd(links, new Set())).toEqual(links);
-  });
-  it("tells whether the product form's cars changed", () => {
-    expect(sameIds(["a", "b"], ["b", "a"])).toBe(true);
-    expect(sameIds(["a"], ["a", "b"])).toBe(false);
-    expect(sameIds([], [])).toBe(true);
   });
 });
 

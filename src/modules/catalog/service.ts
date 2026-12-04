@@ -31,7 +31,6 @@ import {
   nameForSave,
   type GoodsRow,
   parentFits,
-  carLabel,
   carMatchIds,
   carsToCreate,
   categoryAfterForm,
@@ -232,9 +231,6 @@ export async function createProduct(input: ProductInput, staffId: string): Promi
         .values({ ...productValues(input, brand), categoryState: input.categoryId ? "confirmed" : null })
         .returning({ id: catalogProducts.id });
       await recordPriceChanges(tx, [{ productId: row.id, oldToman: null, newToman: input.purchasePriceToman }], "hand", staffId);
-      if (input.carIds.length > 0) {
-        await tx.insert(catalogProductCars).values(input.carIds.map((carId) => ({ productId: row.id, carId })));
-      }
       return row.id;
     });
     return { ok: true, id };
@@ -264,8 +260,6 @@ export async function updateProduct(
   id: string,
   input: ProductInput,
   staffId: string,
-  /** false: the form's car ticks were left as loaded — keep the links (the «مناسبه» window may have changed them). */
-  carsChanged = true,
   /** The category the form opened with (#27); the product's own when not given. */
   loadedCategoryId?: string | null,
 ): Promise<Result> {
@@ -290,12 +284,7 @@ export async function updateProduct(
         .returning({ id: catalogProducts.id });
       if (updated.length === 0) return false;
       await recordPriceChanges(tx, [{ productId: id, oldToman: before.price, newToman: input.purchasePriceToman }], "hand", staffId);
-      if (carsChanged) {
-        await tx.delete(catalogProductCars).where(eq(catalogProductCars.productId, id));
-        if (input.carIds.length > 0) {
-          await tx.insert(catalogProductCars).values(input.carIds.map((carId) => ({ productId: id, carId })));
-        }
-      }
+      // Cars are not in the form (#50): only the «مناسبه» window changes them.
       return true;
     });
     return found ? { ok: true } : { ok: false, error: "کالا پیدا نشد" };
@@ -1047,22 +1036,15 @@ export async function listCarNodes(): Promise<CarNode[]> {
 
 /** Everything the product form needs for its drop-downs. */
 export async function listProductFormOptions() {
-  const [warehouses, nodes, categories, brands, countries, partGroups] = await Promise.all([
+  const [warehouses, categories, brands, countries, partGroups] = await Promise.all([
     listWarehouses(),
-    listCarNodes(),
     listItems("categories"),
     listItems("brands"),
     listItems("countries"),
     listItems("partGroups"),
   ]);
-  // Cars and types (not makers), named with their levels and sorted by them.
-  const cars = nodes
-    .filter((n) => n.kind !== "maker")
-    .map((n) => ({ id: n.id, name: carLabel(nodes, n.id) }))
-    .sort((a, b) => a.name.localeCompare(b.name, "fa"));
   return {
     warehouses: warehouses.map((w) => ({ id: w.id, name: w.name })),
-    cars,
     categories,
     brands,
     countries,
